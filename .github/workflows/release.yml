@@ -55,7 +55,7 @@ jobs:
       - name: Read version from echo.py
         id: ver
         shell: bash
-        run: python -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo.py").read())[1])' >> "$GITHUB_OUTPUT"
+        run: python -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo.py",encoding="utf-8").read())[1])' >> "$GITHUB_OUTPUT"
 
       - name: Build installer.exe
         shell: powershell
