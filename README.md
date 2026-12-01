@@ -8,7 +8,7 @@
 
 [![Download for Windows](https://img.shields.io/badge/Download-installer.exe-efe6c4?style=for-the-badge&logo=windows&logoColor=0e1311&labelColor=efe6c4)](https://github.com/lipezwx/echo/releases/latest/download/installer.exe)
 
-![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![Whisper](https://img.shields.io/badge/Whisper-offline%20voice-0e1311?style=flat-square)
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![NVIDIA NIM](https://img.shields.io/badge/NVIDIA%20NIM-76B900?style=flat-square&logo=nvidia&logoColor=white) ![Whisper](https://img.shields.io/badge/Whisper-offline%20voice-0e1311?style=flat-square)
 
 </div>
 
