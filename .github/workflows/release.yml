@@ -1,0 +1,73 @@
+name: Build Windows installer
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Download the Whisper voice model (bundled, so voice works offline)
+        run: python -c "from faster_whisper import download_model; download_model('base', output_dir='models/whisper-base')"
+
+      - name: Make a test recording with Windows text-to-speech
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $s.SetOutputToWaveFile("$PWD\test.wav", $f)
+          $s.Speak("Photosynthesis turns sunlight into chemical energy.")
+          $s.Dispose()
+
+      - name: Build Echo.exe
+        run: >
+          pyinstaller echo.py --name Echo --windowed --noconfirm --icon assets/icon.ico
+          --add-data "fonts;fonts" --add-data "models;models"
+          --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime
+          --collect-data av --hidden-import av
+
+      - name: Prove voice works inside the built app
+        shell: powershell
+        run: |
+          Start-Process -FilePath "dist\Echo\Echo.exe" -ArgumentList "--selftest","$PWD\test.wav","$PWD\heard.txt" -Wait
+          $t = Get-Content heard.txt -Raw
+          Write-Host "Heard: $t"
+          if ($t -notmatch "(?i)photosynthesis|sunlight|energy") { throw "Voice self-test failed" }
+
+      - name: Build installer.exe
+        shell: powershell
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          if ($v -notmatch '^\d') { $v = "0.0.0" }
+          $env:ECHO_VERSION = $v
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\echo.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/installer.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/installer.exe
+          generate_release_notes: true

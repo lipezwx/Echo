@@ -4,48 +4,55 @@
 
 # Echo
 
-**Say a thought out loud. Get it back as a flashcard, one a day.**
+**Say something you want to remember. Get it back as a flashcard, one a day.**
 
-![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![NVIDIA](https://img.shields.io/badge/NVIDIA%20NIM-76B900?style=flat-square&logo=nvidia&logoColor=white)
+[![Download for Windows](https://img.shields.io/badge/Download-installer.exe-efe6c4?style=for-the-badge&logo=windows&logoColor=0e1311&labelColor=efe6c4)](https://github.com/lipezwx/echo/releases/latest/download/installer.exe)
+
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![Whisper](https://img.shields.io/badge/Whisper-offline%20voice-0e1311?style=flat-square)
 
 </div>
 
-Echo is a small desktop app for remembering things. Tap the ghost and speak, or type, and Echo turns what you said into a study card: a question, a short answer, the reasoning behind it and three questions to check yourself. Each day it brings back one card, the one you've seen least recently.
+Echo is a small desktop app for remembering things. Click the ghost and talk. Echo writes down what you said and turns it into a flashcard. Every day it shows you one card, so what you learned sticks.
 
 <p align="center">
   <img src="assets/today.png" width="24%" alt="Today">
-  <img src="assets/capture.png" width="24%" alt="Capture">
-  <img src="assets/library.png" width="24%" alt="Library">
+  <img src="assets/capture.png" width="24%" alt="New card">
+  <img src="assets/library.png" width="24%" alt="My cards">
   <img src="assets/settings.png" width="24%" alt="Settings">
 </p>
 
-## Features
+## Install
 
-- **Voice or text capture.** Speech is transcribed by NVIDIA Riva Parakeet, with a live recording timer
-- **AI study cards.** Llama 3.1 70B on NVIDIA NIM writes the question, answer, reasoning and three questions
-- **One echo a day.** Today's card stays fixed for the day, and you can swap it for another
-- **Flip card.** Click it or press Space to see the answer
-- **Searchable library.** Delete takes two taps, so you can't remove a card by accident
-- **Works offline.** Without an API key, Echo still makes a simpler card from your own sentences
-- Frameless rounded window with a ghost-and-rain look, in RainingMD's ink-and-cream palette
+1. Download **[installer.exe](https://github.com/lipezwx/echo/releases/latest/download/installer.exe)**
+2. Open it and click **Install**. No admin rights needed
+3. Open Echo, go to **New card** and click the ghost
 
-## Run it
+Voice works right away: the speech model is included and runs on your computer, so nothing you say leaves it.
 
-```bash
-pip install PySide6 nvidia-riva-client
-python echo.py
-```
+## What it does
 
-Paste a free key from [build.nvidia.com](https://build.nvidia.com) into **Settings** to turn on voice and full AI cards.
+- **Talk or type.** Speech is turned into text offline with Whisper, in English, Portuguese, Spanish and more, with a live sound meter while you talk
+- **Flashcards.** Every card has a question, an answer and three questions to test yourself
+- **One card a day.** Today's card stays the same all day, and you can ask for another
+- **Smarter cards (optional).** Add a free NVIDIA key in Settings and AI writes the answer, the reasoning and the test questions
+- **My cards.** Search everything you saved. Deleting takes two clicks, so nothing goes by accident
 
 ## Keyboard
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+1 to Ctrl+4 | Today, Capture, Library, Settings |
-| Ctrl+R | Start or stop recording |
-| Ctrl+N | New card (focus the text box) |
-| Ctrl+Enter | Make the flashcard |
+| Ctrl+1 to Ctrl+4 | Today, New card, My cards, Settings |
+| Ctrl+R | Start or stop talking |
+| Ctrl+Enter | Make the card |
 | Space | Flip today's card |
 
-Cards are stored locally in `~/.local/share/echo/cards.json`.
+## Run from source
+
+```bash
+pip install -r requirements.txt
+python echo.py
+```
+
+The voice model downloads on first use when run from source. Cards are saved in `%APPDATA%\Echo` on Windows and `~/.local/share/echo` elsewhere.
+
+Fonts: [Instrument Serif](https://fonts.google.com/specimen/Instrument+Serif) and [Inter](https://rsms.me/inter/), both under the SIL Open Font License.
