@@ -2,7 +2,8 @@ name: Build Windows installer
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["echo.py", "installer/**", "requirements.txt", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
@@ -51,12 +52,15 @@ jobs:
           Write-Host "Heard: $t"
           if ($t -notmatch "(?i)photosynthesis|sunlight|energy") { throw "Voice self-test failed" }
 
+      - name: Read version from echo.py
+        id: ver
+        shell: bash
+        run: python -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo.py").read())[1])' >> "$GITHUB_OUTPUT"
+
       - name: Build installer.exe
         shell: powershell
         run: |
-          $v = "${{ github.ref_name }}".TrimStart("v")
-          if ($v -notmatch '^\d') { $v = "0.0.0" }
-          $env:ECHO_VERSION = $v
+          $env:ECHO_VERSION = "${{ steps.ver.outputs.v }}"
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\echo.iss
 
@@ -66,8 +70,10 @@ jobs:
           path: dist/installer.exe
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Echo ${{ steps.ver.outputs.v }}
+          target_commitish: ${{ github.sha }}
           files: dist/installer.exe
           generate_release_notes: true
