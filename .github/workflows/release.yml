@@ -22,10 +22,13 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements.txt pyinstaller huggingface_hub
 
       - name: Download the Whisper voice model (bundled, so voice works offline)
         run: python -c "from faster_whisper import download_model; download_model('base', output_dir='models/whisper-base')"
+
+      - name: Download the built-in AI model, Qwen 2.5 (bundled, so smart cards work offline)
+        run: python -c "from huggingface_hub import hf_hub_download; hf_hub_download('Qwen/Qwen2.5-1.5B-Instruct-GGUF', 'qwen2.5-1.5b-instruct-q4_k_m.gguf', local_dir='models/qwen')"
 
       - name: Make a test recording with Windows text-to-speech
         shell: powershell
@@ -41,7 +44,7 @@ jobs:
         run: >
           pyinstaller echo.py --name Echo --windowed --noconfirm --icon assets/icon.ico
           --add-data "fonts;fonts" --add-data "models;models"
-          --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime
+          --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all llama_cpp
           --collect-data av --hidden-import av
 
       - name: Prove voice works inside the built app
@@ -51,6 +54,15 @@ jobs:
           $t = Get-Content heard.txt -Raw
           Write-Host "Heard: $t"
           if ($t -notmatch "(?i)photosynthesis|sunlight|energy") { throw "Voice self-test failed" }
+
+      - name: Prove the built-in AI makes a card inside the built app
+        shell: powershell
+        run: |
+          Start-Process -FilePath "dist\Echo\Echo.exe" -ArgumentList "--cardtest","$PWD\card.json" -Wait
+          $c = Get-Content card.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          Write-Host "Title: $($c.title)  ($($c.seconds) s)"
+          Write-Host "Front: $($c.front)"
+          if (-not $c.title -or $c.questions.Count -ne 3) { throw "AI self-test failed" }
 
       - name: Read version from echo.py
         id: ver

@@ -3,16 +3,16 @@
 Voice is transcribed on your computer with Whisper (no account needed).
 Run:  pip install -r requirements.txt   &&   python echo.py
 """
-import sys, os, json, uuid, time, re, math, random, datetime, urllib.request
+import sys, os, json, uuid, time, re, math, random, datetime, shutil, threading, urllib.request
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QRectF, QPointF, QElapsedTimer
+from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QRectF, QPointF, QElapsedTimer, QEvent, QRect
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QBrush, QPixmap, QImage, QIcon, QTransform, QFontDatabase,
-                           QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication)
+                           QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication, QCursor)
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QFrame, QScrollArea, QStackedWidget, QTextEdit, QLineEdit, QButtonGroup)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: pure black and white, over frosted glass ----------
@@ -46,15 +46,16 @@ def daily_card(cards, skip=False):
 
 # ---------- speech to text: Whisper, running locally ----------
 LANGS = [("Detect automatically", ""), ("English", "en"), ("Português", "pt"), ("Español", "es")]
-_model = None
+_model, _wlock = None, threading.Lock()
 def whisper():
     """Load the bundled Whisper model once. Falls back to downloading it when run from source."""
     global _model
-    if _model is None:
-        from faster_whisper import WhisperModel
-        local = HERE / "models" / "whisper-base"
-        _model = WhisperModel(str(local) if local.exists() else "base", device="cpu", compute_type="int8",
-                              download_root=str(DATA / "models"))
+    with _wlock:                                                          # the warm-up and a recording can race here
+        if _model is None:
+            from faster_whisper import WhisperModel
+            local = HERE / "models" / "whisper-base"
+            _model = WhisperModel(str(local) if local.exists() else "base", device="cpu", compute_type="int8",
+                                  download_root=str(DATA / "models"))
     return _model
 
 def transcribe(audio):
@@ -83,43 +84,132 @@ def level(raw, fmt):
     except Exception: return 0.0
     return 0.0 if a is None or not len(a) else float(min(1.0, np.sqrt(np.mean(a * a)) * 8))
 
-# ---------- smart cards (optional NVIDIA key) ----------
-SYS = ('You turn a spoken thought into study material. Reply in the same language as the user. Reply ONLY with JSON: '
-       '{"title":str (2-5 words),"front":str (a question),"back":str (short answer, 1-2 sentences),'
-       '"reasoning":str (why it is true, explained simply step by step, 100-160 words, plain text, no markdown),'
-       '"questions":[{"q":str,"a":str}] (exactly 3 simple questions)}')
+# ---------- smart cards: a built-in AI on this computer, or a bigger one on NVIDIA ----------
+LOCAL_MODEL = ("Qwen 2.5", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf")
+NV_MODELS = [("DeepSeek V3.1", "deepseek-ai/deepseek-v3.1"), ("Qwen3 Next 80B", "qwen/qwen3-next-80b-a3b-instruct"),
+             ("Llama 3.3 70B", "meta/llama-3.3-70b-instruct")]
+NV_DEFAULT, NV_BASE = NV_MODELS[0][1], "https://integrate.api.nvidia.com/v1"
+
+SYS = ("You are a study coach. The user says something they want to remember. Find the main topic and make one flashcard "
+       "that teaches it well. If the user got a fact wrong, give the correct fact. Reply in the same language the user used. "
+       "Plain text only, no markdown. Reply ONLY with JSON:\n"
+       '{"title": the main topic as a short name of 1 to 4 words, like "Photosynthesis" or "Compound interest". A name, never a sentence or a question.\n'
+       ' "front": one clear question about the key idea,\n'
+       ' "back": the answer in 1 or 2 short sentences,\n'
+       ' "reasoning": why it is true, explained simply step by step, 80 to 140 words,\n'
+       ' "questions": exactly 3 items {"q": question, "a": answer}: first recall a fact, then explain why, then use it in a real situation}')
+SCHEMA = {"type": "object", "required": ["title", "front", "back", "reasoning", "questions"], "properties": {
+    "title": {"type": "string"}, "front": {"type": "string"}, "back": {"type": "string"}, "reasoning": {"type": "string"},
+    "questions": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["q", "a"],
+                  "properties": {"q": {"type": "string"}, "a": {"type": "string"}}}}}}
+
+STOP = set("""a an the and or but so of to in on at for with by from as is are was were be been being it its this that these those there
+i you we they he she me my your our their what which who how why when where about into than then also just very really can will would
+learned learn remember know think today about thing things something way ways
+o os um uma uns umas de do da dos das e ou mas em no na nos nas por pelo pela para com que é são foi era ser se eu você nós eles elas ele
+ela isso esse essa este esta aquilo como porque quando onde muito mais também aprendi lembrar coisa
+el los la las un unos unas y del al en con es son fue era yo tú usted nosotros ellos esto eso este esta cómo porque cuando donde muy
+más también aprendí recordar cosa""".split())
+VERB = r"(?:is|are|was|were|means|turns|makes|helps|works|é|são|foi|significa|transforma|faz|ajuda|es|son|fue|convierte|hace)"
+
+def tidy(t):
+    t = re.sub(r"^[\s\"'“”‘’«»(]+|[\s\"'“”‘’«».,;:!?)]+$", "", str(t)).strip()
+    t = re.sub(r"^(?:the|a|an|o|a|os|as|um|uma|el|la|los|las)\s+", "", t, flags=re.I)
+    t = " ".join(t.split()[:4]); return t[:1].upper() + t[1:]
+
+def topic(text):
+    """The main topic of a thought, without AI: the subject of the first 'X is ...' sentence, else the most repeated word."""
+    m = re.match(r"\s*(?:(?:the|a|an|o|os|as|el|la|los|las)\s+)?([^\W\d_][\w' -]{1,40}?)\s+" + VERB + r"\b", text, re.I)
+    if m and len(m.group(1).split()) <= 4 and m.group(1).split()[0].lower() not in STOP: return tidy(m.group(1))
+    toks = re.findall(r"[^\W\d_][\w'-]+|[.,;:!?]", text)
+    ok = [t if t.lower() not in STOP and len(t) > 2 and t[0].isalpha() else None for t in toks]
+    if not any(ok): return tidy(" ".join(text.split()[:3])) or "Note"
+    seen = {}                                                             # count words and two-word phrases ("black holes")
+    for i, w in enumerate(ok):
+        if not w: continue
+        for k, v in ((w.lower(), w), ((w + " " + ok[i + 1]).lower(), w + " " + ok[i + 1]) if i + 1 < len(ok) and ok[i + 1] else (None, None)):
+            if k: seen.setdefault(k, [0, i, v, len(v.split())]); seen[k][0] += 1
+    return tidy(max(seen.values(), key=lambda x: (x[0] + (x[3] - 1) * .5 * (x[0] > 1), -x[1]))[2])
 
 def offline_card(text):
-    s = [x for x in re.split(r"(?<=[.!?])\s+", text) if x]
-    t = " ".join(text.split()[:5]).strip(".,;:")
-    return {"title": t[:1].upper() + t[1:], "front": f"What do you remember about “{t}”?", "back": " ".join(s[:2]) or text,
+    s = [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x]; t = topic(text)
+    return {"title": t, "front": f"What do you remember about {t.lower() if t.split()[0].islower() else t}?", "back": " ".join(s[:2]) or text,
             "reasoning": "\n".join(s) or text,
-            "questions": [{"q": "Can you say it in one sentence?", "a": s[0] if s else text},
+            "questions": [{"q": f"Can you explain {t} in one sentence?", "a": s[0] if s else text},
                           {"q": "Why does it matter?", "a": s[1] if len(s) > 1 else "Think about where you'd use it."},
                           {"q": "What's one real example?", "a": s[2] if len(s) > 2 else "Think of a situation from your day."}],
             "simple": True}
 
 def strip_md(t):
-    t = re.sub(r"^\s{0,3}#{1,6}\s*", "", t, flags=re.M)
+    t = re.sub(r"^\s{0,3}#{1,6}\s*", "", str(t), flags=re.M)
     t = re.sub(r"(\*\*|__|`)(.+?)\1", r"\2", t)
-    return re.sub(r"^\s*[-*]\s+", "• ", t, flags=re.M)
+    return re.sub(r"^\s*[-*]\s+", "• ", t, flags=re.M).strip()
 
-def llm(text):
-    key = cfg("key")
-    if not key: return offline_card(text)
-    body = json.dumps({"model": cfg("llm", "meta/llama-3.1-70b-instruct"), "temperature": .3, "max_tokens": 900,
+def parse(raw, text):
+    """Read the card out of a model's reply and check it's complete."""
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S)
+    o = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))
+    for k in ("front", "back", "reasoning"): o[k] = strip_md(o.get(k, ""))
+    o["questions"] = [{"q": strip_md(x.get("q", "")), "a": strip_md(x.get("a", ""))} for x in o.get("questions", []) if isinstance(x, dict)][:3]
+    if not (o["front"] and o["back"] and len(o["questions"]) == 3): raise ValueError("the card came back incomplete")
+    o["title"] = tidy(strip_md(o.get("title", ""))) or topic(text)
+    return {k: o[k] for k in ("title", "front", "back", "reasoning", "questions")}
+
+_local, _llock = None, threading.Lock()
+def local_file():
+    for p in (HERE / "models" / "qwen" / LOCAL_MODEL[2], DATA / "models" / LOCAL_MODEL[2]):
+        if p.exists(): return p
+    return None
+
+def fetch_local():
+    """Only when run from source: the installer already includes the model."""
+    dest = DATA / "models" / LOCAL_MODEL[2]; dest.parent.mkdir(parents=True, exist_ok=True); part = dest.with_suffix(".part")
+    with urllib.request.urlopen(f"https://huggingface.co/{LOCAL_MODEL[1]}/resolve/main/{LOCAL_MODEL[2]}", timeout=60) as r, open(part, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    part.replace(dest); return dest
+
+def local_llm():
+    global _local
+    with _llock:
+        if _local is None:
+            from llama_cpp import Llama
+            _local = Llama(model_path=str(local_file() or fetch_local()), n_ctx=2048, n_batch=256, verbose=False,
+                           n_threads=max(2, min(8, (os.cpu_count() or 4) // 2)))
+    return _local
+
+def ask_local(text):
+    m = local_llm()
+    with _llock:                                                          # one card at a time on the same model
+        r = m.create_chat_completion(messages=[{"role": "system", "content": SYS}, {"role": "user", "content": text}],
+                                     response_format={"type": "json_object", "schema": SCHEMA}, temperature=.2, max_tokens=700)
+    return r["choices"][0]["message"]["content"]
+
+def ask_nvidia(text):
+    body = json.dumps({"model": cfg("llm", NV_DEFAULT), "temperature": .3, "max_tokens": 900,
                        "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": text}]}).encode()
-    base = cfg("base", "https://integrate.api.nvidia.com/v1").rstrip("/")
-    r = urllib.request.Request(base + "/chat/completions", body,
-                               {"Content-Type": "application/json", "Authorization": "Bearer " + key})
-    raw = json.load(urllib.request.urlopen(r, timeout=90))["choices"][0]["message"]["content"]
-    o = json.loads(re.sub(r"```json|```", "", raw).strip())
-    for k in ("title", "front", "back", "reasoning"): o[k] = strip_md(str(o.get(k, "")))
-    o["questions"] = [{"q": strip_md(x["q"]), "a": strip_md(x["a"])} for x in o.get("questions", [])[:3]]; return o
+    r = urllib.request.Request(cfg("base", NV_BASE).rstrip("/") + "/chat/completions", body,
+                               {"Content-Type": "application/json", "Authorization": "Bearer " + cfg("key")})
+    return json.load(urllib.request.urlopen(r, timeout=60))["choices"][0]["message"]["content"]
 
+def make_card(text):
+    """NVIDIA first if you picked it, then the built-in AI, then a simple card from your own words. Never fails."""
+    tries = ([("nvidia", ask_nvidia)] if cfg("engine", "local") == "nvidia" and cfg("key") else []) + [("local", ask_local)]
+    for name, ask in tries:
+        try: return {**parse(ask(text), text), "by": name}
+        except Exception as e: log(f"{name} AI failed: {e}")
+    return offline_card(text)
+
+def log(msg):
+    """Note problems in echo.log; the packaged app has no console to print to."""
+    try:
+        with open(DATA / "echo.log", "a", encoding="utf-8") as f: f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}\n")
+    except OSError: pass
+
+JOBS = set()                                                              # keep threads alive until they finish
 class Job(QThread):
     ok, fail = Signal(object), Signal(str)
-    def __init__(self, fn, *a): super().__init__(); self.fn, self.a = fn, a
+    def __init__(self, fn, *a):
+        super().__init__(); self.fn, self.a = fn, a; JOBS.add(self); self.finished.connect(lambda: JOBS.discard(self))
     def run(self):
         try: self.ok.emit(self.fn(*self.a))
         except Exception as e: self.fail.emit(str(e) or type(e).__name__)
@@ -211,14 +301,19 @@ def grain(n=96, a=14):
 class Frame(QWidget):
     """The window itself: frosted tint, grain, a few faint ghosts drifting by, and a hairline edge."""
     def __init__(s, win):
-        super().__init__(); s.win = win; s.t = 0.0; s.cache = None; s.noise = grain(); s.setMouseTracking(True)
+        super().__init__(); s.win = win; s.t = 0.0; s.cache = None; s.noise = grain()
         rnd = random.Random(7)
         s.gh = [dict(x=rnd.random(), y=rnd.random(), w=rnd.choice((36, 56, 90, 140)), sp=rnd.uniform(.25, .6),
                      ph=rnd.uniform(0, 6.28), a=rnd.randint(6, 13)) for _ in range(5)]
-        tm = QTimer(s); tm.timeout.connect(s.tick); tm.start(40)
+        tm = QTimer(s); tm.timeout.connect(s.tick); tm.start(50)
+    def spot(s, g):
+        return QRectF(g["x"] * s.width() + math.sin(s.t * g["sp"] + g["ph"]) * 24,
+                      g["y"] * s.height() + math.cos(s.t * g["sp"] * .8 + g["ph"]) * 30, g["w"], g["w"] * 1.1)
     def tick(s):
-        s.t += .04
-        if s.win.isVisible() and not s.win.isMinimized(): s.update()
+        """Repaint only the little patches the ghosts move through, not the whole window."""
+        if not s.win.isVisible() or s.win.isMinimized() or s.win.collapsed or s.win.resizing(): return
+        old = [s.spot(g) for g in s.gh]; s.t += .05
+        for a, g in zip(old, s.gh): s.update(a.united(s.spot(g)).adjusted(-2, -2, 2, 2).toAlignedRect())
     def invalidate(s): s.cache = None; s.update()
     def shape(s):
         r = 0 if s.win.isMaximized() else RADIUS
@@ -237,25 +332,11 @@ class Frame(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 46), 1)); p.setBrush(Qt.NoBrush); p.drawPath(path)
         p.end(); s.cache = (key, pm); return pm
     def paintEvent(s, e):
-        p = QPainter(s); p.setRenderHint(QPainter.Antialiasing); p.drawPixmap(0, 0, s.base()); p.setClipPath(s.shape())
+        p = QPainter(s); p.setClipRect(e.rect()); p.drawPixmap(0, 0, s.base())
+        p.setRenderHint(QPainter.Antialiasing); p.setClipPath(s.shape()); p.setClipRect(e.rect(), Qt.IntersectClip)
         for g in s.gh:
-            gx = g["x"] * s.width() + math.sin(s.t * g["sp"] + g["ph"]) * 24
-            gy = g["y"] * s.height() + math.cos(s.t * g["sp"] * .8 + g["ph"]) * 30
-            ghost(p, gx, gy, g["w"], QColor(255, 255, 255, g["a"]))
-    def edges(s, pt):
-        m, e = 6, Qt.Edge(0)
-        if pt.x() < m: e |= Qt.LeftEdge
-        if pt.x() > s.width() - m: e |= Qt.RightEdge
-        if pt.y() < m: e |= Qt.TopEdge
-        if pt.y() > s.height() - m: e |= Qt.BottomEdge
-        return e
-    def mouseMoveEvent(s, ev):
-        e = s.edges(ev.position().toPoint()); L_, R, T, B = Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge
-        s.setCursor(Qt.SizeFDiagCursor if e in (L_ | T, R | B) else Qt.SizeBDiagCursor if e in (R | T, L_ | B)
-                    else Qt.SizeHorCursor if e in (L_, R) else Qt.SizeVerCursor if e in (T, B) else Qt.ArrowCursor)
-    def mousePressEvent(s, ev):
-        e = s.edges(ev.position().toPoint())
-        if e and not s.win.collapsed: s.win.windowHandle().startSystemResize(e)
+            r = s.spot(g)
+            if r.intersects(QRectF(e.rect())): ghost(p, r.x(), r.y(), g["w"], QColor(255, 255, 255, g["a"]))
 
 # ---------- toolbar: window buttons, tabs, record, pin ----------
 class Lights(QWidget):
@@ -315,10 +396,10 @@ class Toolbar(QWidget):
     def __init__(s, win, tabs):
         super().__init__(); s.win = win; s.setFixedHeight(52)
         h = QHBoxLayout(s); h.setContentsMargins(14, 0, 14, 0); h.setSpacing(0)
-        lw = QWidget(); lw.setFixedWidth(210); l = QHBoxLayout(lw); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(12)
+        lw = QWidget(); lw.setFixedWidth(168); l = QHBoxLayout(lw); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(12)
         ic = QLabel(); ic.setPixmap(logo(96).scaled(24, 24, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         t = QLabel("Echo"); t.setObjectName("brand"); l.addWidget(Lights(win)); l.addWidget(ic); l.addWidget(t); l.addStretch()
-        rw = QWidget(); rw.setFixedWidth(210); r = QHBoxLayout(rw); r.setContentsMargins(0, 0, 0, 0); r.setSpacing(8); r.addStretch()
+        rw = QWidget(); rw.setFixedWidth(168); r = QHBoxLayout(rw); r.setContentsMargins(0, 0, 0, 0); r.setSpacing(8); r.addStretch()
         s.pin = Pin(win.pin); s.pin.toggled.connect(win.set_pin)
         s.rec = QPushButton("●  Record"); s.rec.setObjectName("rec"); s.rec.setCursor(Qt.PointingHandCursor); s.rec.setFocusPolicy(Qt.NoFocus)
         s.rec.setToolTip(f"Talk from anywhere  ({MOD}R)"); s.rec.clicked.connect(win.record)
@@ -353,7 +434,7 @@ QScrollArea, #page {{ background:transparent; border:0; }}
 #it {{ font-size:15px; font-weight:500; color:{TX}; }}
 #is {{ font-size:12px; color:{MUT}; }}
 #seg {{ background:rgba(255,255,255,15); border:0; border-radius:11px; }}
-QPushButton#segb {{ border:0; border-radius:8px; padding:6px 18px; color:{MUT}; font-weight:500; font-size:14px; background:transparent; }}
+QPushButton#segb {{ border:0; border-radius:8px; padding:6px 15px; color:{MUT}; font-weight:500; font-size:14px; background:transparent; }}
 QPushButton#segb:hover {{ color:{TX}; background:transparent; }}
 QPushButton#segb:checked {{ background:{WHITE}; color:{BG}; font-weight:600; }}
 QPushButton {{ background:rgba(255,255,255,12); border:1px solid {LINE}; border-radius:10px; padding:8px 16px; font-weight:500; }}
@@ -431,14 +512,20 @@ class Flip(QFrame):
         if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter): s.flip()
         else: super().keyPressEvent(e)
 
-class Mic(QWidget):
+class Anim:
+    """Mixin: a widget whose animation timer only runs while it's on screen."""
+    def animate(s, ms):
+        s._tm = QTimer(s); s._tm.setInterval(ms); s._tm.timeout.connect(s.tick)
+    def showEvent(s, e): s._tm.start(); super().showEvent(e)
+    def hideEvent(s, e): s._tm.stop(); super().hideEvent(e)
+
+class Mic(Anim, QWidget):
     """The ghost button. Rings pulse with your voice while recording; it spins while thinking."""
     clicked = Signal()
     SZ = 150
     def __init__(s):
         super().__init__(); s.setFixedSize(s.SZ, s.SZ); s.on, s.busy, s.t, s.lv = False, False, 0.0, 0.0
-        s.setCursor(Qt.PointingHandCursor); s.setToolTip(f"Click to start or stop  ({MOD}R)")
-        tm = QTimer(s); tm.timeout.connect(s.tick); tm.start(33)
+        s.setCursor(Qt.PointingHandCursor); s.setToolTip(f"Click to start or stop  ({MOD}R)"); s.animate(33)
     def tick(s): s.t += .06; s.update()
     def mousePressEvent(s, e):
         if not s.busy: s.clicked.emit()
@@ -465,11 +552,10 @@ class Switch(QPushButton):
         p.setBrush(QColor(WHITE) if on else QColor(255, 255, 255, 44)); p.drawRoundedRect(QRectF(1, 1, 40, 24), 12, 12)
         p.setBrush(QColor(BG) if on else QColor(WHITE)); p.drawEllipse(QPointF(29 if on else 13, 13), 9, 9)
 
-class Art(QWidget):
+class Art(Anim, QWidget):
     """A big ghost for the empty screens."""
     def __init__(s):
-        super().__init__(); s.setMinimumHeight(250); s.t = 0.0
-        tm = QTimer(s); tm.timeout.connect(s.tick); tm.start(40)
+        super().__init__(); s.setMinimumHeight(220); s.t = 0.0; s.animate(40)
     def tick(s): s.t += .04; s.update()
     def paintEvent(s, e):
         p = QPainter(s); p.setRenderHint(QPainter.Antialiasing); w = min(150, s.width() * .5)
@@ -530,21 +616,27 @@ class Library(QWidget):
         lw = QWidget(); lw.setFixedWidth(280); lv = QVBoxLayout(lw); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(8)
         s.count = L("", "over", False); lv.addWidget(s.count)
         s.search = QLineEdit(); s.search.setPlaceholderText("Search your cards"); s.search.setClearButtonEnabled(True)
-        s.search.textChanged.connect(lambda _: s.refresh(s.win.cards)); lv.addWidget(s.search)
+        s.deb = QTimer(s); s.deb.setSingleShot(True); s.deb.setInterval(150)       # wait for a pause in typing
+        s.deb.timeout.connect(lambda: s.refresh(s.win.cards, list_only=True)); s.blobs = {}
+        s.search.textChanged.connect(lambda _: s.deb.start()); lv.addWidget(s.search)
         s.list = Col(); lv.addWidget(s.list, 1); s.detail = Col(); h.addWidget(lw); h.addWidget(s.detail, 1)
-    def refresh(s, cards, open_id=None):
+    def blob(s, c):
+        if c["id"] not in s.blobs: s.blobs[c["id"]] = json.dumps(c, ensure_ascii=False).lower()
+        return s.blobs[c["id"]]
+    def refresh(s, cards, open_id=None, list_only=False):
         if open_id: s.sel = open_id
         if s.sel not in {c["id"] for c in cards}: s.sel = cards[0]["id"] if cards else None
         n = len(cards); s.count.setText(f"{n} card{'s' if n != 1 else ''}"); s.search.setVisible(bool(cards))
-        s.list.clear(); s.detail.clear()
+        s.list.clear()
         q = s.search.text().strip().lower()
-        shown = [c for c in cards if not q or q in json.dumps(c, ensure_ascii=False).lower()]
+        shown = [c for c in cards if not q or q in s.blob(c)]
         if not cards: s.list.v.addWidget(L("No cards yet.", "mut"))
         elif not shown: s.list.v.addWidget(L("Nothing found. Try another word.", "mut"))
         for c in shown:
             r = Row(c["title"], datetime.date.fromtimestamp(c["created"]).strftime("%b %d, %Y") if c.get("created") else "", c["id"] == s.sel)
             r.clicked.connect(lambda _=False, i=c["id"]: s.pick(i)); s.list.v.addWidget(r)
-        cur = next((c for c in cards if c["id"] == s.sel), None)
+        if list_only: return
+        s.detail.clear(); cur = next((c for c in cards if c["id"] == s.sel), None)
         if cur: s.show_card(cur)
         else:
             s.detail.v.addWidget(L("Nothing here yet", "h2")); s.detail.v.addWidget(L("Make a card in New card and it will show up here.", "mut"))
@@ -619,12 +711,13 @@ class Capture(QWidget):
     def make(s):
         t = s.tx.toPlainText().strip()
         if not t or not s.go.isEnabled(): return
-        s.go.setText("Making your card…"); s.set_busy(True, "Making your card…"); s.tx.setReadOnly(True); s.job = Job(llm, t)
-        s.job.ok.connect(lambda o: s.done(o, t)); s.job.fail.connect(lambda e: s.done(offline_card(t), t, e)); s.job.start()
-    def done(s, o, t, err=None):
+        s.go.setText("Thinking…"); s.set_busy(True, "Thinking about it…"); s.tx.setReadOnly(True)
+        s.job = Job(make_card, t); s.job.ok.connect(lambda o: s.done(o, t)); s.job.fail.connect(lambda e: s.done(offline_card(t), t)); s.job.start()
+    def done(s, o, t):
         s.go.setText("Make card"); s.tx.setReadOnly(False); s.tx.clear(); s.set_busy(False, "Click to talk")
-        s.win.add({"id": uuid.uuid4().hex, "created": time.time(), "source": t, **o},
-                  "No internet, so I made a simple card" if err else "Card saved")
+        msg = ("The AI couldn't answer, so I made a simple card" if o.get("simple") else
+               "NVIDIA didn't answer, so the built-in AI made it" if o.get("by") == "local" and cfg("engine", "local") == "nvidia" else "Card saved")
+        s.win.add({"id": uuid.uuid4().hex, "created": time.time(), "source": t, **o}, msg)
 
 class Setup(QWidget):
     """Voice and window on the left, smarter cards on the right."""
@@ -646,18 +739,34 @@ class Setup(QWidget):
         gr = QWidget(); gh = QHBoxLayout(gr); gh.setContentsMargins(0, 0, 0, 0)
         gt = QVBoxLayout(); gt.setSpacing(2); gt.addWidget(L("Frosted glass", "body")); gt.addWidget(L("Blurs what's behind Echo.", "mut"))
         gh.addLayout(gt, 1); gh.addWidget(s.glass); a.card(gr, pad=(18, 12, 18, 12))
-        b.section("Smarter cards  (optional)")
+        b.section("Smart cards")
+        s.engine = QComboBox(); s.engine.addItem(f"Built-in AI  ·  {LOCAL_MODEL[0]}, works offline", "local")
+        s.engine.addItem("NVIDIA  ·  bigger models, needs a free key", "nvidia")
+        s.engine.setCurrentIndex(max(0, s.engine.findData(cfg("engine", "local"))))
+        s.nv = QWidget(); nv = QVBoxLayout(s.nv); nv.setContentsMargins(0, 4, 0, 0); nv.setSpacing(8)
         s.key = QLineEdit(str(cfg("key"))); s.key.setEchoMode(QLineEdit.Password); s.key.setPlaceholderText("Paste your NVIDIA key")
         eye = QPushButton("Show"); eye.setCheckable(True); eye.setFixedWidth(80)
         eye.toggled.connect(lambda on: (s.key.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password), eye.setText("Hide" if on else "Show")))
         kr = QWidget(); kh = QHBoxLayout(kr); kh.setContentsMargins(0, 0, 0, 0); kh.addWidget(s.key, 1); kh.addWidget(eye)
-        s.adv = QWidget(); av = QVBoxLayout(s.adv); av.setContentsMargins(0, 6, 0, 0); av.setSpacing(8); s.f = {}
-        for k, lab, d in [("base", "Server address", "https://integrate.api.nvidia.com/v1"), ("llm", "AI model", "meta/llama-3.1-70b-instruct")]:
-            e = QLineEdit(str(cfg(k, d))); s.f[k] = (e, d); av.addWidget(L(lab, "label")); av.addWidget(e)
-        s.adv.hide(); ab = QPushButton("Advanced"); ab.setObjectName("link"); ab.setCursor(Qt.PointingHandCursor)
+        s.model = QComboBox()
+        for n, mid in NV_MODELS: s.model.addItem(n, mid)
+        s.model.addItem("Your own model…", "")
+        s.own = QLineEdit(); s.own.setPlaceholderText("Model name from build.nvidia.com, like mistralai/mistral-large")
+        cur = str(cfg("llm", NV_DEFAULT)); i = s.model.findData(cur)
+        if i < 0: s.model.setCurrentIndex(s.model.count() - 1); s.own.setText(cur)
+        else: s.model.setCurrentIndex(i)
+        s.base = QLineEdit(str(cfg("base", NV_BASE))); s.base.setPlaceholderText(NV_BASE)
+        s.adv = QWidget(); av = QVBoxLayout(s.adv); av.setContentsMargins(0, 2, 0, 0); av.setSpacing(6)
+        av.addWidget(L("Server address", "label")); av.addWidget(s.base); s.adv.hide()
+        ab = QPushButton("Advanced"); ab.setObjectName("link"); ab.setCursor(Qt.PointingHandCursor)
         ab.clicked.connect(lambda: (s.adv.setVisible(not s.adv.isVisible()), ab.setText("Hide advanced" if s.adv.isVisible() else "Advanced")))
-        b.card(L("Without a key, Echo makes simple cards from your own words. With a free key, AI writes the answer, the reasoning and the test questions.", "mut"),
-               kr, L("Get a free key at <a style='color:#ffffff' href='https://build.nvidia.com'>build.nvidia.com</a>", "mut"), ab, s.adv, pad=(18, 14, 18, 16))
+        for w in (L("Key", "label"), kr, L("Get a free key at <a style='color:#ffffff' href='https://build.nvidia.com'>build.nvidia.com</a>", "mut"),
+                  L("Model", "label"), s.model, s.own, ab, s.adv): nv.addWidget(w)
+        s.engine.currentIndexChanged.connect(s.sync); s.model.currentIndexChanged.connect(s.sync)
+        b.card(L("Engine", "label"), s.engine,
+               L("The built-in AI runs on this computer, so cards are always smart, even offline. With NVIDIA, if it doesn't answer, the built-in AI steps in.", "mut"),
+               s.nv, pad=(18, 14, 18, 16))
+        s.sync()
         for lbl in s.findChildren(QLabel):
             if "href" in lbl.text(): lbl.setOpenExternalLinks(True); lbl.setTextFormat(Qt.RichText)
         bar = QHBoxLayout(); bar.addWidget(L(f"Echo {VERSION}", "mut", False)); bar.addStretch()
@@ -666,22 +775,27 @@ class Setup(QWidget):
         s.mic.clear(); s.mic.addItem("System default", "")
         for d in QMediaDevices.audioInputs(): s.mic.addItem(d.description(), d.description())
         s.mic.setCurrentIndex(max(0, s.mic.findData(cfg("mic"))))
+    def sync(s):
+        s.nv.setVisible(s.engine.currentData() == "nvidia"); s.own.setVisible(s.model.currentData() == "")
     def set_glass(s, on): S.setValue("glass", "1" if on else "0"); s.win.glass_apply()
     def save(s):
         S.setValue("mic", s.mic.currentData() or ""); S.setValue("lang", s.lang.currentData() or ""); S.setValue("key", s.key.text().strip())
-        for k, (e, d) in s.f.items(): S.setValue(k, e.text().strip() or d)
-        s.win.toast("Saved")
+        S.setValue("engine", s.engine.currentData()); S.setValue("llm", s.model.currentData() or s.own.text().strip() or NV_DEFAULT)
+        S.setValue("base", s.base.text().strip() or NV_BASE)
+        if s.engine.currentData() == "nvidia" and not s.key.text().strip(): s.win.toast("Saved. Add a key, or the built-in AI is used"); return
+        s.win.toast("Saved"); s.win.warm_ai()
 
 # ---------- the window ----------
 class Win(QMainWindow):
     """A wide floating panel that sits at the bottom of the screen."""
-    TOP = 64                                                              # height of the panel when collapsed (toolbar + edges)
+    TOP, GRIP, MIN_W, MIN_H = 64, 8, 800, 320                            # collapsed height, resize grip, smallest size
     def __init__(s):
         super().__init__(); s.setWindowTitle("Echo"); s.cards = load_cards()
         s.pin, s.collapsed, s.blurred, s.full_h = cfg("pin", "1") != "0", False, False, 440
+        s.drag, s.cur, s.hooked, s.ai_warm = None, None, None, False
         fl = Qt.FramelessWindowHint | Qt.Window
         if s.pin: fl |= Qt.WindowStaysOnTopHint
-        s.setWindowFlags(fl); s.setAttribute(Qt.WA_TranslucentBackground); s.resize(1040, s.full_h); s.setMinimumSize(820, 340)
+        s.setWindowFlags(fl); s.setAttribute(Qt.WA_TranslucentBackground); s.resize(1040, s.full_h); s.setMinimumSize(s.MIN_W, s.MIN_H)
         s.fr = Frame(s); s.setCentralWidget(s.fr)
         v = QVBoxLayout(s.fr); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(0)
         s.st = QStackedWidget(); s.pages = [Today(s), Capture(s), Library(s), Setup(s)]
@@ -698,12 +812,64 @@ class Win(QMainWindow):
         return 250 if cfg("glass", "1") == "0" else 92 if s.blurred else 196
     def glass_apply(s): s.blurred = blur_behind(s, cfg("glass", "1") != "0"); s.fr.invalidate()
     def dock(s):
-        """Put the panel bottom-centre on the screen."""
+        """Where you left it last time; otherwise bottom-centre on the screen."""
+        try: x, y, w, h = (int(n) for n in str(cfg("geo")).split(","))
+        except ValueError: x = None
+        if x is not None and QGuiApplication.screenAt(QRect(x, y, w, h).center()):
+            s.resize(max(w, s.MIN_W), max(h, s.MIN_H)); s.move(x, y); return
         g = (s.screen() or QGuiApplication.primaryScreen()).availableGeometry(); w = min(s.width(), g.width() - 48)
         s.resize(w, s.height()); s.move(g.x() + (g.width() - w) // 2, g.y() + g.height() - s.height() - 22)
+    def closeEvent(s, e):
+        S.setValue("geo", f"{s.x()},{s.y()},{s.width()},{s.full_h if s.collapsed else s.height()}"); super().closeEvent(e)
     def set_pin(s, on):
         s.pin = on; S.setValue("pin", "1" if on else "0"); s.setWindowFlag(Qt.WindowStaysOnTopHint, on); s._fx = None
-        s.show(); QTimer.singleShot(80, s.glass_apply)                    # changing a window flag re-creates the native window
+        s.show(); s.hook(); QTimer.singleShot(80, s.glass_apply)          # changing a window flag re-creates the native window
+
+    # --- resizing from any edge or corner. Watching the native window sees the mouse even over buttons and text.
+    def hook(s):
+        wh = s.windowHandle()
+        if wh is not None and wh is not s.hooked: wh.installEventFilter(s); s.hooked = wh
+    def resizing(s): return s.drag is not None
+    def edges_at(s, p):
+        if s.isMaximized() or s.isFullScreen(): return Qt.Edge(0)
+        e, g = Qt.Edge(0), s.GRIP
+        if p.x() < g: e |= Qt.LeftEdge
+        if p.x() >= s.width() - g: e |= Qt.RightEdge
+        if not s.collapsed:
+            if p.y() < g: e |= Qt.TopEdge
+            if p.y() >= s.height() - g: e |= Qt.BottomEdge
+        return e
+    def hover(s, e):
+        L_, R, T, B = Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge
+        shape = (Qt.SizeFDiagCursor if e in (L_ | T, R | B) else Qt.SizeBDiagCursor if e in (R | T, L_ | B)
+                 else Qt.SizeHorCursor if e in (L_, R) else Qt.SizeVerCursor if e in (T, B) else None)
+        if shape == s.cur: return
+        if s.cur is not None: QApplication.restoreOverrideCursor()
+        if shape is not None: QApplication.setOverrideCursor(QCursor(shape))
+        s.cur = shape
+    def eventFilter(s, obj, ev):
+        t = ev.type()
+        if t == QEvent.MouseMove:
+            if s.drag: s.drag_to(ev.globalPosition().toPoint()); return True
+            if not ev.buttons(): s.hover(s.edges_at(ev.position().toPoint()))
+        elif t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+            e = s.edges_at(ev.position().toPoint())
+            if e:
+                if not s.windowHandle().startSystemResize(e):               # macOS and some Linux setups say no: resize by hand
+                    s.drag = (e, ev.globalPosition().toPoint(), s.geometry())
+                return True
+        elif t == QEvent.MouseButtonRelease and s.drag:
+            s.drag = None; s.fr.update(); return True
+        elif t == QEvent.Leave and not s.drag: s.hover(Qt.Edge(0))
+        return False
+    def drag_to(s, gp):
+        e, g0, r0 = s.drag; d = gp - g0; r = QRect(r0); mw, mh = s.minimumWidth(), s.minimumHeight()
+        if e & Qt.LeftEdge: r.setLeft(min(r0.left() + d.x(), r0.right() - mw + 1))
+        if e & Qt.RightEdge: r.setRight(max(r0.right() + d.x(), r0.left() + mw - 1))
+        if e & Qt.TopEdge: r.setTop(min(r0.top() + d.y(), r0.bottom() - mh + 1))
+        if e & Qt.BottomEdge: r.setBottom(max(r0.bottom() + d.y(), r0.top() + mh - 1))
+        s.setGeometry(r)
+
     def collapse(s, on=None):
         """Shrink the panel to just its toolbar (and back), keeping its bottom edge where it is."""
         on = (not s.collapsed) if on is None else on
@@ -711,8 +877,12 @@ class Win(QMainWindow):
         bottom = s.y() + s.height(); s.collapsed = on
         if on: s.full_h = s.height(); s.st.hide(); s.setMinimumHeight(0); s.setFixedHeight(s.TOP); s.move(s.x(), bottom - s.TOP)
         else:
-            s.setMinimumHeight(340); s.setMaximumHeight(16777215); s.st.show(); s.resize(s.width(), s.full_h); s.move(s.x(), bottom - s.full_h)
+            s.setMinimumHeight(s.MIN_H); s.setMaximumHeight(16777215); s.st.show(); s.resize(s.width(), s.full_h); s.move(s.x(), bottom - s.full_h)
         s.bar.update(); s.findChild(Lights).update()
+    def warm_ai(s):
+        """Load the built-in AI in the background the first time it might be needed, so the first card is quick."""
+        if s.ai_warm or not local_file(): return                         # from source, the first card downloads it instead
+        s.ai_warm = True; j = Job(local_llm); j.fail.connect(lambda e: setattr(s, "ai_warm", False)); j.start()
     def rec_ui(s, live=False, sec=0, busy=False):
         b = s.bar.rec; b.setText(f"■  Stop  {sec // 60}:{sec % 60:02d}" if live else "Working…" if busy else "●  Record")
         b.setProperty("live", live); repolish(b); b.setEnabled(not busy)
@@ -722,7 +892,9 @@ class Win(QMainWindow):
         if s.collapsed: s.collapse(False)
         s.tabs.select(i); s.st.setCurrentIndex(i)
         if i == 0: s.pages[0].refresh(s.cards)
-        if i == 1 and not s.pages[1].tx.isReadOnly(): s.pages[1].tx.setFocus()
+        if i == 1:
+            if not s.pages[1].tx.isReadOnly(): s.pages[1].tx.setFocus()
+            if cfg("engine", "local") == "local": s.warm_ai()
         if i == 2: s.pages[2].refresh(s.cards, open_id)
         if i == 3: s.pages[3].refresh()
     def toast(s, msg):
@@ -742,8 +914,14 @@ def selftest(wav, out):
         a = to_16k_mono(w.readframes(w.getnframes()), f)
     Path(out).write_text(transcribe(a), encoding="utf-8")
 
+def cardtest(out):
+    """Used by the build: make a card with the built-in AI, so CI proves it works inside the .exe."""
+    t0 = time.time(); o = parse(ask_local("Photosynthesis is how plants turn sunlight, water and carbon dioxide into sugar and oxygen."), "")
+    Path(out).write_text(json.dumps({**o, "seconds": round(time.time() - t0, 1)}, ensure_ascii=False), encoding="utf-8")
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--selftest": selftest(sys.argv[2], sys.argv[3]); sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == "--cardtest": cardtest(sys.argv[2]); sys.exit(0)
     app = QApplication(sys.argv); app.setApplicationName("Echo"); load_fonts()
     app.setFont(QFont("Inter", 12)); app.setStyleSheet(QSS); app.setWindowIcon(QIcon(logo(256)))
-    w = Win(); w.dock(); w.show(); QTimer.singleShot(0, w.glass_apply); sys.exit(app.exec())
+    w = Win(); w.dock(); w.show(); w.hook(); QTimer.singleShot(0, w.glass_apply); sys.exit(app.exec())
