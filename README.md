@@ -16,8 +16,9 @@
 
 Echo is a small desktop app for remembering things. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
 
-It lives in a slim black and white panel at the bottom of your screen, over frosted glass, with one big, soft ghost resting behind it, like a native Mac app.
+It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, while little ghosts float by.
 
+<p align="center"><img src="assets/welcome.png" width="97%" alt="Welcome: hello, written by hand"></p>
 <p align="center">
   <img src="assets/today.png" width="48%" alt="Today">
   <img src="assets/capture.png" width="48%" alt="New card">
@@ -91,22 +92,33 @@ Echo asks your system to blur whatever is behind the panel.
 
 Turn it off in **Settings, Window, Frosted glass** for a solid panel.
 
-## Keyboard
+## Keyboard and gestures
 
-On a Mac, use ⌘ where it says Ctrl.
+Press **?** (or click **?** in the top bar) to see all of them in the app. On a Mac, use ⌘ where it says Ctrl.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+1 to Ctrl+4 | Today, New card, My cards, Settings |
+| Ctrl+1 to Ctrl+4, Ctrl+Tab | Today, New card, My cards, Settings / next tab |
 | Ctrl+R | Start or stop talking |
-| Ctrl+N | New card |
-| Ctrl+F | Search your cards |
-| Ctrl+Z | Undo a delete |
-| Esc | Back to all cards |
-| Enter / Delete | Open / delete the card in focus |
-| Ctrl+. | Collapse or open the panel |
+| Hold Space | Talk while you hold it, on New card. Or just start typing |
 | Ctrl+Enter | Send what you typed |
-| Space | Flip the card in focus |
+| Space | Flip the card |
+| → or N, and 1 2 3 | Another card, and check an answer, on Today |
+| Arrow keys, Enter, Delete | Move between cards, open one, delete it, in My cards |
+| / | Search your cards |
+| Esc | Go back, or stop listening |
+| Ctrl+Z | Undo a delete |
+| Ctrl+ +, Ctrl+ −, Ctrl+0 | Bigger, smaller or normal cards |
+| Ctrl+. | Fold or open the panel |
+| Ctrl+W, Ctrl+Q | Hide Echo, quit Echo |
+
+| Gesture | Action |
+| --- | --- |
+| Hold the ghost | Push to talk: it listens while you hold it. A quick click starts and stops instead |
+| Two-finger swipe sideways | Next or previous tab |
+| Pinch, or Ctrl+scroll | Bigger or smaller cards in My cards |
+| Mouse back and forward buttons | Close the open card or go to the previous tab, next tab |
+| Double-click the top bar | Fold or open the panel |
 
 ## Run from source
 
@@ -117,4 +129,4 @@ python echo.py
 
 When run from source, the voice model downloads on first use, and the AI model (about 1 GB) downloads with your first card. On a Mac this also installs PyObjC, which is how Echo asks for the glass. Cards are saved in `%APPDATA%\Echo` on Windows and `~/.local/share/echo` elsewhere. If something goes wrong, `echo.log` in the same folder says what.
 
-Fonts: [Instrument Serif](https://fonts.google.com/specimen/Instrument+Serif) and [Inter](https://rsms.me/inter/), both under the SIL Open Font License.
+Fonts: [Instrument Serif](https://fonts.google.com/specimen/Instrument+Serif), [Inter](https://rsms.me/inter/) and [Sacramento](https://fonts.google.com/specimen/Sacramento) for the handwritten hello, all under the SIL Open Font License. **Show the welcome again** is in Settings, Help.
