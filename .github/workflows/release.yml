@@ -23,7 +23,7 @@ jobs:
             name: linux
             sep: ":"
             icon: assets/icon.png
-          - os: macos-14
+          - os: macos-latest
             name: macos
             sep: ":"
             icon: assets/icon.png
