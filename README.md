@@ -16,7 +16,7 @@
 
 Echo is a small desktop app for remembering things. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
 
-It lives in a slim black and white panel at the bottom of your screen, over frosted glass, with a big soft cartoon ghost peeking through, like a native Mac app.
+It lives in a slim black and white panel at the bottom of your screen, over frosted glass, with one big, soft ghost resting behind it, like a native Mac app.
 
 <p align="center">
   <img src="assets/today.png" width="48%" alt="Today">
@@ -40,12 +40,25 @@ Voice and smart cards work right away. The speech model and the AI are included 
 
 ## What it does
 
-- **An AI that listens.** What you say goes to an AI agent that works out what you want. Talk about three topics and you get three cards. Say *find my cards about chemistry*, *open the card on black holes*, *delete the mitochondria card* (you still confirm with a click), *show me today's card*, or ask a question and get a short answer. Without AI, a few clear commands still work by keyword
+- **An AI that listens.** What you say goes to an AI agent that works out what you want. Talk about three topics and you get three cards. Say *find my cards about chemistry*, *open the card on black holes*, *delete the mitochondria card* (with Undo right there), *show me today's card*, or ask a question and get a short answer. Without AI, a few clear commands still work by keyword
 - **Talk or type.** Speech is turned into text offline with Whisper, in English, Portuguese, Spanish and more, with a live sound meter while you talk
 - **Smart flashcards.** The AI finds the main topic and makes it the card's title, like *Photosynthesis* or *Compound interest*. Every card has a question, a short answer, why it's true, and three questions that go from remembering to using it. If you get a fact wrong, the card has the right one
 - **One card a day.** Today's card stays the same all day, and you can ask for another
 - **Always smart.** A built-in AI (Qwen 2.5) makes every card on your computer, no key or internet needed
-- **My cards.** All your cards as a grid of flashcards that flows to fit the window. Click one to flip it, click ↗ to open everything on it. New cards are outlined. Search them all. Deleting takes two clicks, so nothing goes by accident
+- **My cards.** All your cards as a grid of flashcards that flows to fit the window, in one section per group. Click a card to flip it, double-click or ↗ to open it, right-click to move or delete it. New cards are outlined. Search them all
+- **Grouped your way.** Pick in **Settings, Your cards**: the AI gives every card a topic (*Biology*, *Finance*…) and groups them, or you sort them into your own categories. Move a card from its right-click menu or the Category box on the open card. Your own categories always win. **Sort all my cards with AI now** groups older cards too
+- **Undo.** Deleting a card shows an **Undo** button (or press Ctrl+Z)
+
+## Today's card, outside the app
+
+In **Settings, Daily card**, choose what happens when you log in:
+
+| Option | What you get |
+| --- | --- |
+| Open Echo on today's card | The panel opens with the card of the day |
+| Send today's card as a notification | A notification with today's question. Click it to see the answer |
+
+It works the native way on each system: a startup app entry on Windows, a login item (LaunchAgent) on macOS, and `~/.config/autostart` on Linux. With **Keep Echo in the tray** on (the menu bar on a Mac), closing the window keeps Echo running quietly, so a new day brings a new card, and the tray icon opens today's card, talking, or your cards. Only one copy of Echo runs at a time. **Show the notification now** tries it out. The uninstallers on Windows and Linux remove the login entry; on a Mac, set Daily card to Off before you drag Echo to the Trash.
 
 ## The panel
 
@@ -88,6 +101,9 @@ On a Mac, use ⌘ where it says Ctrl.
 | Ctrl+R | Start or stop talking |
 | Ctrl+N | New card |
 | Ctrl+F | Search your cards |
+| Ctrl+Z | Undo a delete |
+| Esc | Back to all cards |
+| Enter / Delete | Open / delete the card in focus |
 | Ctrl+. | Collapse or open the panel |
 | Ctrl+Enter | Send what you typed |
 | Space | Flip the card in focus |

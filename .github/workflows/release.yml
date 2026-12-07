@@ -40,7 +40,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
-            libpulse0 libgstreamer-plugins-base1.0-0 espeak-ng
+            libpulse0 libgstreamer-plugins-base1.0-0 espeak-ng \
+            libva2 libva-drm2 libva-x11-2 libvdpau1 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0
 
       - name: Install dependencies
         shell: bash

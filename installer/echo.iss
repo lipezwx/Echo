@@ -32,5 +32,9 @@ Source: "..\dist\Echo\*.gguf"; DestDir: "{app}"; Flags: ignoreversion recursesub
 Name: "{group}\Echo"; Filename: "{app}\Echo.exe"
 Name: "{autodesktop}\Echo"; Filename: "{app}\Echo.exe"; Tasks: desktopicon
 
+[Registry]
+; Echo can add itself to startup (Settings, Daily card); take that out again on uninstall
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Echo"; Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 Filename: "{app}\Echo.exe"; Description: "Open Echo"; Flags: nowait postinstall skipifsilent

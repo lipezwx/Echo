@@ -9,7 +9,7 @@ DESK="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
 
 if [ "$1" = "--uninstall" ]; then
-  rm -rf "$APP" "$BIN/echo-app" "$DESK/echo-app.desktop" "$ICONS/echo-app.png"
+  rm -rf "$APP" "$BIN/echo-app" "$DESK/echo-app.desktop" "$ICONS/echo-app.png" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/echo-app.desktop"
   echo "Echo was removed. Your cards are kept in ~/.local/share/echo."
   exit 0
 fi

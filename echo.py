@@ -9,10 +9,11 @@ from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QRectF, QPoin
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QBrush, QPixmap, QImage, QIcon, QTransform, QFontDatabase,
                            QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication, QCursor)
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
-    QPushButton, QFrame, QScrollArea, QStackedWidget, QTextEdit, QLineEdit, QButtonGroup, QGridLayout)
+    QPushButton, QFrame, QScrollArea, QStackedWidget, QTextEdit, QLineEdit, QButtonGroup, QGridLayout, QMenu, QInputDialog,
+    QSystemTrayIcon)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: pure black and white, over frosted glass ----------
@@ -94,12 +95,13 @@ SYS = ("You are a study coach. The user says something they want to remember. Fi
        "that teaches it well. If the user got a fact wrong, give the correct fact. Reply in the same language the user used. "
        "Plain text only, no markdown. Reply ONLY with JSON:\n"
        '{"title": the main topic as a short name of 1 to 4 words, like "Photosynthesis" or "Compound interest". A name, never a sentence or a question.\n'
+       ' "topic": the broad subject the card belongs to, 1 or 2 words, like "Biology", "Finance", "History" or "Programming",\n'
        ' "front": one clear question about the key idea,\n'
        ' "back": the answer in 1 or 2 short sentences,\n'
        ' "reasoning": why it is true, explained simply step by step, 80 to 140 words,\n'
        ' "questions": exactly 3 items {"q": question, "a": answer}: first recall a fact, then explain why, then use it in a real situation}')
-SCHEMA = {"type": "object", "required": ["title", "front", "back", "reasoning", "questions"], "properties": {
-    "title": {"type": "string"}, "front": {"type": "string"}, "back": {"type": "string"}, "reasoning": {"type": "string"},
+SCHEMA = {"type": "object", "required": ["title", "topic", "front", "back", "reasoning", "questions"], "properties": {
+    "title": {"type": "string"}, "topic": {"type": "string"}, "front": {"type": "string"}, "back": {"type": "string"}, "reasoning": {"type": "string"},
     "questions": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["q", "a"],
                   "properties": {"q": {"type": "string"}, "a": {"type": "string"}}}}}}
 
@@ -138,7 +140,35 @@ def offline_card(text):
             "questions": [{"q": f"Can you explain {t} in one sentence?", "a": s[0] if s else text},
                           {"q": "Why does it matter?", "a": s[1] if len(s) > 1 else "Think about where you'd use it."},
                           {"q": "What's one real example?", "a": s[2] if len(s) > 2 else "Think of a situation from your day."}],
-            "simple": True}
+            "simple": True, "topic": GENERAL}
+
+# ---------- groups: the AI picks a topic for each card, or you sort cards into your own categories ----------
+GENERAL, UNSORTED = "General", "Unsorted"
+def group_mode(): return cfg("group", "auto")                              # "auto" = AI topics, "manual" = your categories
+def group_of(c):
+    """Your own category always wins. Otherwise the AI's topic, or Unsorted when you sort by hand."""
+    return c.get("cat") or (c.get("topic") or GENERAL if group_mode() == "auto" else UNSORTED)
+def groups(cards):
+    """Group names with how many cards each has, biggest first; Unsorted / General last."""
+    n = {}
+    for c in cards: g = group_of(c); n[g] = n.get(g, 0) + 1
+    return sorted(n.items(), key=lambda kv: (kv[0] in (GENERAL, UNSORTED), -kv[1], kv[0].lower()))
+
+REGROUP = ("Sort these flashcard titles into broad subjects of 1 or 2 words, like Biology, Finance, History or Programming. "
+           "Reuse the same subject for related cards and keep the number of subjects small. "
+           'Reply ONLY with JSON: {"topics": [one subject per title, in the same order]}')
+RSCHEMA = {"type": "object", "required": ["topics"], "properties": {"topics": {"type": "array", "items": {"type": "string"}}}}
+def regroup(cards):
+    """Ask the AI for a topic for every card at once. Returns {card id: topic}."""
+    titles = [c["title"] for c in cards]
+    for name, ask in engines():
+        try:
+            raw = re.sub(r"<think>.*?</think>", "", ask("\n".join(f"{i + 1}. {x}" for i, x in enumerate(titles)), REGROUP, RSCHEMA, 40 + 12 * len(titles)), flags=re.S)
+            tops = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))["topics"]
+            if len(tops) >= len(titles):
+                return {c["id"]: " ".join(tidy(str(x)).split()[:2]) or GENERAL for c, x in zip(cards, tops)}
+        except Exception as e: log(f"{name} regroup failed: {e}")
+    raise RuntimeError("the AI couldn't sort the cards")
 
 def strip_md(t):
     t = re.sub(r"^\s{0,3}#{1,6}\s*", "", str(t), flags=re.M)
@@ -153,7 +183,8 @@ def parse(raw, text):
     o["questions"] = [{"q": strip_md(x.get("q", "")), "a": strip_md(x.get("a", ""))} for x in o.get("questions", []) if isinstance(x, dict)][:3]
     if not (o["front"] and o["back"] and len(o["questions"]) == 3): raise ValueError("the card came back incomplete")
     o["title"] = tidy(strip_md(o.get("title", ""))) or topic(text)
-    return {k: o[k] for k in ("title", "front", "back", "reasoning", "questions")}
+    o["topic"] = " ".join(tidy(strip_md(o.get("topic") or "")).split()[:2]) or GENERAL
+    return {k: o[k] for k in ("title", "topic", "front", "back", "reasoning", "questions")}
 
 _local, _llock = None, threading.Lock()
 def local_file():
@@ -356,21 +387,14 @@ def blur_behind(win, on=True):
         pass
     return False
 
-def big_ghost(h, alpha=20):
-    """A big, friendly cartoon ghost, soft as if seen through frosted glass: drawn small, then scaled up to blur it."""
-    k = 6; s = max(8, int(h / k)); w = s / 1.1
-    pm = QPixmap(int(w * 1.5), int(s * 1.25)); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
-    x, y = w * .25, s * .08
-    t = QTransform(); t.translate(x, y); t.scale(w, s); body = t.map(GP)
-    p.fillPath(body, QColor(255, 255, 255, alpha))
-    p.setPen(QPen(QColor(255, 255, 255, alpha + 14), max(1.0, w * .035))); p.setBrush(Qt.NoBrush); p.drawPath(body)
-    p.setPen(Qt.NoPen); p.setBrush(QColor(0, 0, 0, 52))
-    for ex in (.34, .66): p.drawEllipse(QPointF(x + ex * w, y + .42 * s), w * .085, w * .12)          # big round eyes
-    p.setBrush(QColor(255, 255, 255, alpha + 25))
-    for ex in (.36, .68): p.drawEllipse(QPointF(x + ex * w, y + .38 * s), w * .025, w * .03)          # a spark in each eye
-    p.setBrush(QColor(0, 0, 0, 40)); p.drawEllipse(QPointF(x + .5 * w, y + .6 * s), w * .06, w * .07)  # a small "oo" mouth
-    p.setBrush(QColor(255, 255, 255, alpha // 2 + 6))
-    for ex in (.2, .8): p.drawEllipse(QPointF(x + ex * w, y + .55 * s), w * .07, w * .04)              # cheeks
+def big_ghost(h, alpha=16):
+    """One big, plain cartoon ghost: a soft white shape with two eyes, blurred by drawing it small and scaling it up."""
+    k = 5; s = max(8, int(h / k)); w = s / 1.1
+    pm = QPixmap(int(w * 1.4), int(s * 1.2)); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    x, y = w * .2, s * .08; t = QTransform(); t.translate(x, y); t.scale(w, s)
+    p.fillPath(t.map(GP), QColor(255, 255, 255, alpha))
+    p.setPen(Qt.NoPen); p.setBrush(QColor(0, 0, 0, 34))
+    for ex in (.36, .64): p.drawEllipse(QPointF(x + ex * w, y + .42 * s), w * .07, w * .09)
     p.end()
     return pm.scaled(int(pm.width() * k), int(pm.height() * k), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
 
@@ -414,8 +438,7 @@ class Frame(QWidget):
         p.fillPath(path, sheen)
         p.setClipPath(path)
         bg = big_ghost(s.height() * 1.05); p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.save(); p.translate(s.width() * .74, s.height() * .56); p.rotate(-8)                # tilted, peeking from the lower right
-        p.drawPixmap(QPointF(-bg.width() / 2, -bg.height() / 2), bg); p.restore()
+        p.drawPixmap(QPointF(s.width() - bg.width() * .82, s.height() - bg.height() * .78), bg)   # rising from the lower right
         p.fillRect(s.rect(), QBrush(s.noise)); p.setClipping(False)
         p.setPen(QPen(QColor(255, 255, 255, 46), 1)); p.setBrush(Qt.NoBrush); p.drawPath(path)
         p.end(); s.cache = (key, pm); return pm
@@ -525,9 +548,21 @@ QScrollArea, #page {{ background:transparent; border:0; }}
 #ta {{ font-size:15px; color:{WHITE}; }}
 QPushButton#open {{ padding:0; border-radius:8px; font-size:14px; background:transparent; border:1px solid transparent; color:{MUT}; }}
 QPushButton#open:hover {{ color:{WHITE}; border-color:{LINE}; background:rgba(255,255,255,14); }}
+QPushButton#chip {{ border:1px solid {LINE}; border-radius:13px; padding:4px 12px; font-size:13px; color:{MUT}; background:transparent; }}
+QPushButton#chip:hover {{ color:{WHITE}; border-color:rgba(255,255,255,90); }}
+QPushButton#chip:checked {{ background:{WHITE}; color:{BG}; border-color:{WHITE}; font-weight:600; }}
+QMenu {{ background:#171717; border:1px solid {LINE}; border-radius:10px; padding:5px; }}
+QMenu::item {{ padding:6px 22px 6px 12px; border-radius:6px; }}
+QMenu::item:selected {{ background:{WHITE}; color:{BG}; }}
+QMenu::separator {{ height:1px; background:{LINE}; margin:4px 6px; }}
+QScrollBar:horizontal {{ height:6px; background:transparent; }}
+QScrollBar::handle:horizontal {{ background:rgba(255,255,255,50); border-radius:3px; }}
 #reply {{ background:rgba(255,255,255,16); border:1px solid rgba(255,255,255,60); border-radius:14px; }}
 #pill {{ color:{WHITE}; background:rgba(255,255,255,26); border-radius:9px; padding:2px 10px; font-size:12px; font-weight:600; }}
-#toast {{ background:{WHITE}; color:{BG}; border-radius:15px; padding:8px 18px; font-weight:600; font-size:14px; }}
+#toast {{ background:{WHITE}; border-radius:16px; }}
+#toastt {{ color:{BG}; font-weight:600; font-size:14px; }}
+QPushButton#toastb {{ background:{BG}; color:{WHITE}; border:0; border-radius:11px; padding:4px 12px; font-size:13px; font-weight:600; }}
+QPushButton#toastb:hover {{ background:#333333; }}
 #status {{ color:{WHITE}; font-size:14px; }}
 #it {{ font-size:15px; font-weight:500; color:{TX}; }}
 #is {{ font-size:12px; color:{MUT}; }}
@@ -699,35 +734,38 @@ class Today(QWidget):
         QTimer.singleShot(0, s.flipw.setFocus)
 
 class Tile(QFrame):
-    """One flashcard in the grid. Click to flip it; the arrow opens the whole card."""
+    """One flashcard in the grid. Click to flip it, double-click or ↗ to open it, right-click for more."""
     W, H = 250, 196
-    def __init__(s, c, on_open, new=False):
-        super().__init__(); s.setObjectName("tile"); s.c, s.back = c, False; s.setProperty("new", new)
+    def __init__(s, c, lib, new=False):
+        super().__init__(); s.setObjectName("tile"); s.c, s.lib, s.back = c, lib, False; s.setProperty("new", new)
         s.setCursor(Qt.PointingHandCursor); s.setFocusPolicy(Qt.StrongFocus); s.setMinimumSize(s.W - 30, s.H); s.setMaximumHeight(s.H)
+        s.setToolTip("Click to flip  ·  double-click to open  ·  right-click to move or delete")
         v = QVBoxLayout(s); v.setContentsMargins(18, 14, 14, 12); v.setSpacing(8)
         top = QHBoxLayout(); top.setSpacing(6); s.k = L(c["title"], "pill", False); s.k.setMaximumWidth(s.W - 80)
         op = QPushButton("↗"); op.setObjectName("open"); op.setCursor(Qt.PointingHandCursor); op.setFixedSize(28, 24)
-        op.setToolTip("Open the whole card"); op.clicked.connect(lambda: on_open(c["id"]))
+        op.setToolTip("Open the whole card"); op.clicked.connect(lambda: lib.open(c["id"]))
         top.addWidget(s.k); top.addStretch(); top.addWidget(op); v.addLayout(top)
         s.t = L(c["front"], "tq"); s.t.setAlignment(Qt.AlignLeft | Qt.AlignTop); v.addWidget(s.t, 1)
         when = datetime.date.fromtimestamp(c["created"]).strftime("%b %d") if c.get("created") else ""
-        s.h = L(f"{when}  ·  click to flip" if when else "click to flip", "is", False); v.addWidget(s.h)
+        s.h = L(f"{group_of(c)}  ·  {when}" if when else group_of(c), "is", False); v.addWidget(s.h)
     def flip(s):
         s.back = not s.back; s.setProperty("back", s.back); repolish(s)
         s.t.setText(s.c["back"] if s.back else s.c["front"]); s.t.setObjectName("ta" if s.back else "tq"); repolish(s.t)
     def mousePressEvent(s, e):
         if e.button() == Qt.LeftButton: s.flip()
-    def mouseDoubleClickEvent(s, e): pass
+    def mouseDoubleClickEvent(s, e):
+        if e.button() == Qt.LeftButton: s.lib.open(s.c["id"])
+    def contextMenuEvent(s, e): s.lib.menu(s.c, e.globalPos())
     def keyPressEvent(s, e):
-        if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter): s.flip()
+        if e.key() in (Qt.Key_Space,): s.flip()
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter): s.lib.open(s.c["id"])
+        elif e.key() in (Qt.Key_Delete, Qt.Key_Backspace): s.lib.win.delete(s.c["id"])
         else: super().keyPressEvent(e)
 
 class Grid(QWidget):
     """Lays its tiles out in as many columns as fit, and re-flows when the window is resized."""
-    def __init__(s):
-        super().__init__(); s.g = QGridLayout(s); s.g.setContentsMargins(0, 0, 0, 0); s.g.setSpacing(14); s.tiles, s.cols = [], 0
-    def set(s, tiles):
-        wipe(s.g); s.tiles = tiles; s.cols = 0; s.flow()
+    def __init__(s, tiles=()):
+        super().__init__(); s.g = QGridLayout(s); s.g.setContentsMargins(0, 0, 0, 0); s.g.setSpacing(14); s.tiles, s.cols = list(tiles), 0; s.flow()
     def flow(s):
         cols = max(1, (s.width() + 14) // (Tile.W + 14)) if s.width() > 50 else 3
         if cols == s.cols and s.g.count() == len(s.tiles): return
@@ -735,38 +773,59 @@ class Grid(QWidget):
         while s.g.count(): s.g.takeAt(0)
         for i, t in enumerate(s.tiles): s.g.addWidget(t, i // cols, i % cols)
         for c in range(8): s.g.setColumnStretch(c, 1 if c < cols else 0)
-        s.g.setRowStretch(max(1, (len(s.tiles) + cols - 1) // cols), 1)
+        rows = (len(s.tiles) + cols - 1) // cols; s.setFixedHeight(max(0, rows * Tile.H + (rows - 1) * 14))
     def resizeEvent(s, e): s.flow(); super().resizeEvent(e)
 
 class Library(QWidget):
-    """All your cards as a grid of flashcards, with search. Open one to see everything on it."""
+    """All your cards as flashcards, grouped by topic or by your own categories. Open one to see everything on it."""
+    ALL = "All"
     def __init__(s, win):
-        super().__init__(); s.win = win; s.sel = None; s.fresh = set(); s.blobs = {}
-        v = QVBoxLayout(s); v.setContentsMargins(26, 4, 18, 18); v.setSpacing(10)
+        super().__init__(); s.win = win; s.sel = None; s.fresh = set(); s.blobs = {}; s.cat = s.ALL
+        v = QVBoxLayout(s); v.setContentsMargins(26, 4, 18, 18); v.setSpacing(8)
         bar = QHBoxLayout(); bar.setSpacing(12); s.count = L("", "h2", False); bar.addWidget(s.count)
-        s.hint = L("Click a card to flip it", "mut", False); bar.addWidget(s.hint, 0, Qt.AlignBottom); bar.addStretch()
-        s.search = QLineEdit(); s.search.setPlaceholderText("Search your cards"); s.search.setClearButtonEnabled(True); s.search.setFixedWidth(300)
+        s.hint = L("Click to flip · double-click to open · right-click to move", "mut", False); bar.addWidget(s.hint, 0, Qt.AlignBottom); bar.addStretch()
+        s.search = QLineEdit(); s.search.setPlaceholderText("Search your cards"); s.search.setClearButtonEnabled(True); s.search.setFixedWidth(260)
         s.deb = QTimer(s); s.deb.setSingleShot(True); s.deb.setInterval(150)       # wait for a pause in typing
         s.deb.timeout.connect(lambda: s.refresh(s.win.cards)); s.search.textChanged.connect(lambda _: s.deb.start())
         s.back = QPushButton("←  All cards"); s.back.setObjectName("link"); s.back.setCursor(Qt.PointingHandCursor); s.back.clicked.connect(s.close_card)
-        bar.addWidget(s.back); bar.addWidget(s.search); v.addLayout(bar)
-        s.pages = QStackedWidget(); s.gridcol = Col(); s.grid = Grid(); s.gridcol.v.addWidget(s.grid); s.detail = Col()
+        s.back.setToolTip("Esc"); bar.addWidget(s.back); bar.addWidget(s.search); v.addLayout(bar)
+        s.chipbox = QScrollArea(); s.chipbox.setFrameShape(QFrame.NoFrame); s.chipbox.setWidgetResizable(True); s.chipbox.setFixedHeight(40)
+        s.chipbox.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff); s.chipbox.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        s.chipbox.viewport().setAutoFillBackground(False); cw = QWidget(); cw.setObjectName("page"); s.chips = QHBoxLayout(cw)
+        s.chips.setContentsMargins(0, 0, 0, 0); s.chips.setSpacing(6); s.chipbox.setWidget(cw); v.addWidget(s.chipbox)
+        s.pages = QStackedWidget(); s.gridcol = Col(); s.gridcol.v.setSpacing(12); s.detail = Col()
         s.pages.addWidget(s.gridcol); s.pages.addWidget(s.detail); v.addWidget(s.pages, 1)
+        QShortcut(QKeySequence(Qt.Key_Escape), s, lambda: s.close_card() if s.sel else s.search.clear())
     def blob(s, c):
         if c["id"] not in s.blobs: s.blobs[c["id"]] = json.dumps(c, ensure_ascii=False).lower()
         return s.blobs[c["id"]]
+    def chip(s, name, n):
+        b = QPushButton(f"{name}  {n}"); b.setObjectName("chip"); b.setCheckable(True); b.setChecked(name == s.cat); b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda _=False: s.pick_cat(name)); s.chips.addWidget(b)
+    def pick_cat(s, name): s.cat = name; s.refresh(s.win.cards)
     def refresh(s, cards, open_id=None, fresh=()):
         if fresh: s.fresh = set(fresh)
         if open_id: s.sel = open_id
         if s.sel not in {c["id"] for c in cards}: s.sel = None
+        gs = groups(cards); names = [g for g, _ in gs]
+        if s.cat != s.ALL and s.cat not in names: s.cat = s.ALL
         n = len(cards); s.count.setText(f"{n} card{'s' if n != 1 else ''}" if cards else "My cards")
         s.search.setVisible(bool(cards) and not s.sel); s.back.setVisible(bool(s.sel)); s.hint.setVisible(bool(cards) and not s.sel)
+        s.chipbox.setVisible(bool(cards) and not s.sel)
         if s.sel:
             s.detail.clear(); s.show_card(next(c for c in cards if c["id"] == s.sel)); s.pages.setCurrentIndex(1); return
-        s.pages.setCurrentIndex(0)
-        q = s.search.text().strip().lower(); shown = [c for c in cards if not q or q in s.blob(c)]
-        while s.gridcol.v.count() > 1: i = s.gridcol.v.takeAt(1); i.widget() and i.widget().deleteLater()
-        s.grid.set([Tile(c, s.open, c["id"] in s.fresh) for c in shown])
+        wipe(s.chips); s.chip(s.ALL, n)
+        for g, k in gs: s.chip(g, k)
+        s.chips.addStretch()
+        s.pages.setCurrentIndex(0); s.gridcol.clear()
+        q = s.search.text().strip().lower()
+        shown = [c for c in cards if (not q or q in s.blob(c)) and (s.cat == s.ALL or group_of(c) == s.cat)]
+        tile = lambda c: Tile(c, s, c["id"] in s.fresh)
+        if s.cat == s.ALL and not q and len(gs) > 1:                       # one section per group
+            for g, k in gs:
+                hd = QHBoxLayout(); hd.addWidget(L(g, "section", False)); hd.addWidget(L(f"{k} card{'s' if k != 1 else ''}", "mut", False), 0, Qt.AlignBottom)
+                hd.addStretch(); s.gridcol.v.addLayout(hd); s.gridcol.v.addWidget(Grid(tile(c) for c in shown if group_of(c) == g))
+        elif shown: s.gridcol.v.addWidget(Grid(tile(c) for c in shown))
         if not cards:
             s.gridcol.v.addWidget(L("Nothing here yet. Talk to Echo in New card and your flashcards show up here.", "mut"))
             b = QPushButton("Make a card"); b.setObjectName("pri"); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda: s.win.go(1))
@@ -774,20 +833,35 @@ class Library(QWidget):
         elif not shown: s.gridcol.v.addWidget(L("Nothing found. Try another word.", "mut"))
     def open(s, i): s.sel = i; s.refresh(s.win.cards)
     def close_card(s): s.sel = None; s.refresh(s.win.cards)
-    def find(s, q): s.sel = None; s.search.setText(q); s.refresh(s.win.cards)
+    def find(s, q): s.sel = None; s.cat = s.ALL; s.search.setText(q); s.refresh(s.win.cards)
+    def menu(s, c, at):
+        """Right-click on a card: open, move to a category, delete."""
+        m = QMenu(s); m.addAction("Open", lambda: s.open(c["id"]))
+        mv = m.addMenu("Move to")
+        for g, _ in groups(s.win.cards):
+            if g != group_of(c): mv.addAction(g, lambda g=g: s.win.set_cat(c["id"], g))
+        mv.addSeparator(); mv.addAction("New category…", lambda: s.new_cat(c["id"]))
+        if c.get("cat") and group_mode() == "auto": m.addAction(f"Back to AI topic ({c.get('topic') or GENERAL})", lambda: s.win.set_cat(c["id"], ""))
+        m.addSeparator(); m.addAction("Delete", lambda: s.win.delete(c["id"])); m.exec(at)
+    def new_cat(s, i):
+        name, ok = QInputDialog.getText(s, "New category", "Name of the category:")
+        if ok and name.strip(): s.win.set_cat(i, " ".join(name.split())[:30])
     def show_card(s, c):
         d = s.detail; top = QHBoxLayout(); top.addWidget(L(c["title"], "h2"), 1)
-        if c.get("created"): top.addWidget(L(datetime.date.fromtimestamp(c["created"]).strftime("%b %d"), "mut", False), 0, Qt.AlignTop)
-        d.v.addLayout(top); d.v.addWidget(L(c["front"], "mut"))
+        box = QComboBox(); box.setEditable(True); box.setInsertPolicy(QComboBox.NoInsert); box.setMinimumWidth(190)
+        box.setToolTip("Pick a category, or type a new one and press Enter")
+        for g, _ in groups(s.win.cards): box.addItem(g)
+        box.setCurrentText(group_of(c)); box.lineEdit().setPlaceholderText("Category")
+        box.textActivated.connect(lambda t, i=c["id"]: s.win.set_cat(i, " ".join(t.split())[:30]) if t.strip() and t != group_of(c) else None)
+        top.addWidget(L("Category", "label", False), 0, Qt.AlignVCenter); top.addWidget(box, 0, Qt.AlignVCenter)
+        d.v.addLayout(top)
+        if c.get("created"): d.v.addWidget(L(datetime.date.fromtimestamp(c["created"]).strftime("Made on %B %d, %Y"), "is", False))
+        d.v.addWidget(L(c["front"], "mut"))
         d.section("Answer"); d.v.addWidget(L(c["back"], "body"))
         d.section("Test yourself"); d.card(*[QA(x["q"], x["a"], i == 0) for i, x in enumerate(c["questions"])], pad=(18, 0, 18, 0))
         d.section("Your notes" if c.get("simple") else "Why it's true"); d.card(L(c["reasoning"], "body"), pad=(18, 14, 18, 14))
-        dl = QPushButton("Delete"); dl.setObjectName("danger"); dl.setCursor(Qt.PointingHandCursor)
-        s.dl = dl; dl.clicked.connect(lambda _, b=dl, i=c["id"]: s.arm(b, i)); r = QHBoxLayout(); r.addStretch(); r.addWidget(dl); d.v.addSpacing(4); d.v.addLayout(r)
-    def arm(s, b, i):
-        if b.property("armed"): s.win.delete(i); return
-        b.setProperty("armed", True); b.setText("Click again to delete"); repolish(b)
-        QTimer.singleShot(3000, lambda: (b.setProperty("armed", False), b.setText("Delete"), repolish(b)) if b and not b.isHidden() else None)
+        dl = QPushButton("Delete card"); dl.setObjectName("danger"); dl.setCursor(Qt.PointingHandCursor); dl.setToolTip("You can undo this")
+        dl.clicked.connect(lambda _=False, i=c["id"]: s.win.delete(i)); r = QHBoxLayout(); r.addStretch(); r.addWidget(dl); d.v.addSpacing(4); d.v.addLayout(r)
 
 class Capture(QWidget):
     """The ghost on the left, your words on the right."""
@@ -910,6 +984,24 @@ class Setup(QWidget):
         b.card(L("Engine", "label"), s.engine,
                L("The built-in AI runs on this computer, so cards are always smart, even offline. With NVIDIA, if it doesn't answer, the built-in AI steps in.", "mut"),
                s.nv, pad=(18, 14, 18, 16))
+        b.section("Your cards")
+        s.org = QComboBox(); s.org.addItem("The AI groups them by topic", "auto"); s.org.addItem("I sort them into my own categories", "manual")
+        s.org.setCurrentIndex(max(0, s.org.findData(group_mode()))); s.org.currentIndexChanged.connect(s.set_org)
+        s.regroup = QPushButton("Sort all my cards with AI now"); s.regroup.setCursor(Qt.PointingHandCursor); s.regroup.clicked.connect(s.win.regroup)
+        b.card(L("Organize", "label"), s.org,
+               L("Either way, right-click a card in My cards to move it. Categories you pick yourself always stay.", "mut"),
+               s.regroup, pad=(18, 14, 18, 16))
+        b.section("Daily card")
+        s.daily = QComboBox()
+        for n, k in DAILY: s.daily.addItem(n, k)
+        s.daily.setCurrentIndex(max(0, s.daily.findData(cfg("daily", "off")))); s.daily.currentIndexChanged.connect(s.set_daily)
+        s.remind = Switch(cfg("remind", "1") != "0"); s.remind.toggled.connect(lambda on: (S.setValue("remind", "1" if on else "0"), s.win.tray_sync()))
+        rr = QWidget(); rh = QHBoxLayout(rr); rh.setContentsMargins(0, 6, 0, 0); rt = QVBoxLayout(); rt.setSpacing(2)
+        rt.addWidget(L("Keep Echo in the " + ("menu bar" if sys.platform == "darwin" else "tray"), "body"))
+        rt.addWidget(L("Closing the window keeps Echo running quietly, so it can show each new day's card.", "mut"))
+        rh.addLayout(rt, 1); rh.addWidget(s.remind, 0, Qt.AlignTop)
+        tb = QPushButton("Show the notification now"); tb.setCursor(Qt.PointingHandCursor); tb.clicked.connect(lambda: s.win.notify_today(force=True))
+        b.card(L("When you log in", "label"), s.daily, L(f"Works on Windows, macOS and Linux. {AUTOSTART_WHERE}", "mut"), rr, tb, pad=(18, 14, 18, 16))
         s.sync()
         for lbl in s.findChildren(QLabel):
             if "href" in lbl.text(): lbl.setOpenExternalLinks(True); lbl.setTextFormat(Qt.RichText)
@@ -921,6 +1013,16 @@ class Setup(QWidget):
         s.mic.setCurrentIndex(max(0, s.mic.findData(cfg("mic"))))
     def sync(s):
         s.nv.setVisible(s.engine.currentData() == "nvidia"); s.own.setVisible(s.model.currentData() == "")
+        s.regroup.setVisible(s.org.currentData() == "auto")
+    def set_org(s):
+        S.setValue("group", s.org.currentData()); s.sync()
+        s.win.toast("Cards grouped by AI topic" if s.org.currentData() == "auto" else "Sort cards yourself: right-click a card, then Move to")
+    def set_daily(s):
+        k = s.daily.currentData(); S.setValue("daily", k)
+        try: autostart(k != "off"); s.win.toast({"off": "Daily card is off", "open": "Echo will open with today's card when you log in",
+                                                   "notify": "You'll get today's card as a notification when you log in"}[k])
+        except Exception as e: log(f"autostart failed: {e}"); s.win.toast("Couldn't set Echo to start at login")
+        s.win.tray_sync()
     def set_glass(s, on): S.setValue("glass", "1" if on else "0"); s.win.glass_apply()
     def save(s):
         S.setValue("mic", s.mic.currentData() or ""); S.setValue("lang", s.lang.currentData() or ""); S.setValue("key", s.key.text().strip())
@@ -928,6 +1030,74 @@ class Setup(QWidget):
         S.setValue("base", s.base.text().strip() or NV_BASE)
         if s.engine.currentData() == "nvidia" and not s.key.text().strip(): s.win.toast("Saved. Add a key, or the built-in AI is used"); return
         s.win.toast("Saved"); s.win.warm_ai()
+
+# ---------- the daily card outside the app: start at login, notifications, one copy running ----------
+DAILY = [("Off", "off"), ("Open Echo on today's card", "open"), ("Send today's card as a notification", "notify")]
+AUTOSTART_WHERE = ("Echo adds itself to your startup apps." if os.name == "nt" else
+                   "Echo adds a login item for you." if sys.platform == "darwin" else "Echo adds itself to ~/.config/autostart.")
+MAC_AGENT = Path.home() / "Library/LaunchAgents/io.github.lipezwx.echo.plist"
+LINUX_AUTO = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart/echo-app.desktop"
+
+def launch_cmd():
+    base = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).resolve())]
+    return base + ["--daily"]
+
+def autostart(on):
+    """Start Echo when you log in (with --daily), using each system's own way of doing it."""
+    cmd = launch_cmd()
+    if os.name == "nt":
+        import winreg, subprocess
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+            if on: winreg.SetValueEx(k, "Echo", 0, winreg.REG_SZ, subprocess.list2cmdline(cmd))
+            else:
+                try: winreg.DeleteValue(k, "Echo")
+                except FileNotFoundError: pass
+    elif sys.platform == "darwin":
+        import plistlib
+        if on:
+            MAC_AGENT.parent.mkdir(parents=True, exist_ok=True)
+            MAC_AGENT.write_bytes(plistlib.dumps({"Label": "io.github.lipezwx.echo", "ProgramArguments": cmd, "RunAtLoad": True,
+                                                  "ProcessType": "Interactive", "LimitLoadToSessionType": "Aqua"}))
+        else: MAC_AGENT.unlink(missing_ok=True)
+    else:
+        if on:
+            import shlex
+            LINUX_AUTO.parent.mkdir(parents=True, exist_ok=True)
+            LINUX_AUTO.write_text("[Desktop Entry]\nType=Application\nName=Echo\nComment=Today's flashcard\nIcon=echo-app\n"
+                                  f"Exec={shlex.join(cmd)}\nX-GNOME-Autostart-enabled=true\nTerminal=false\n", encoding="utf-8")
+        else: LINUX_AUTO.unlink(missing_ok=True)
+
+def notify(title, body, tray=None, on_click=None):
+    """A native notification: Notification Center on macOS, the tray balloon / toast on Windows, notify-send on Linux."""
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            q = lambda x: '"' + x.replace("\\", "\\\\").replace('"', '\\"') + '"'
+            subprocess.Popen(["osascript", "-e", f"display notification {q(body)} with title {q(title)}"]); return
+        if tray is None and QSystemTrayIcon.isSystemTrayAvailable():         # a short-lived icon just for this message
+            tray = QSystemTrayIcon(QIcon(logo(64)), QApplication.instance()); tray.show()
+            if on_click: tray.messageClicked.connect(on_click)
+            QTimer.singleShot(60000, tray.deleteLater)
+        if tray is not None and tray.supportsMessages(): tray.showMessage(title, body, QIcon(logo(64)), 15000); return
+        if sys.platform.startswith("linux") and shutil.which("notify-send"): subprocess.Popen(["notify-send", "-a", "Echo", title, body])
+    except Exception as e: log(f"notification failed: {e}")
+
+PIPE = "echo-app-" + re.sub(r"\W", "", os.environ.get("USER") or os.environ.get("USERNAME") or "me")
+def already_running(msg):
+    """If Echo is already open, hand it the message (show / daily) and say so."""
+    from PySide6.QtNetwork import QLocalSocket
+    k = QLocalSocket(); k.connectToServer(PIPE)
+    if not k.waitForConnected(300): return False
+    k.write(msg.encode()); k.flush(); k.waitForBytesWritten(300); k.disconnectFromServer(); return True
+
+def listen(w):
+    from PySide6.QtNetwork import QLocalServer
+    QLocalServer.removeServer(PIPE); srv = QLocalServer(w); srv.listen(PIPE)
+    def got():
+        c = srv.nextPendingConnection(); c.waitForReadyRead(300); m = bytes(c.readAll()).decode(errors="ignore")
+        if m == "daily": w.notify_today() if cfg("daily", "off") == "notify" else w.bring(0)
+        else: w.bring()
+    srv.newConnection.connect(got); w._srv = srv
 
 # ---------- the window ----------
 class Win(QMainWindow):
@@ -945,7 +1115,13 @@ class Win(QMainWindow):
         s.st = QStackedWidget(); s.pages = [Today(s), Capture(s), Library(s), Setup(s)]
         for p in s.pages: s.st.addWidget(p)
         s.tabs = TabBar(s.go); s.bar = Toolbar(s, s.tabs); v.addWidget(s.bar); v.addWidget(s.st, 1)
-        s.tl = L("", "toast", False); s.tl.setParent(s.fr); s.tl.hide()
+        s.tl = QFrame(s.fr); s.tl.setObjectName("toast"); s.tl.setAttribute(Qt.WA_StyledBackground); s.tl.setMinimumHeight(36); th = QHBoxLayout(s.tl); th.setContentsMargins(18, 7, 8, 7); th.setSpacing(10)
+        s.tlt = QLabel(); s.tlt.setObjectName("toastt"); s.tlb = QPushButton("Undo"); s.tlb.setObjectName("toastb"); s.tlb.setCursor(Qt.PointingHandCursor)
+        s.tlb.clicked.connect(s.undo); th.addWidget(s.tlt); th.addWidget(s.tlb); s.tl.hide(); s.undo_buf = None
+        s.tlh = QTimer(s); s.tlh.setSingleShot(True); s.tlh.timeout.connect(s.tl.hide)
+        s.tray = None; s.quitting = False; s.tray_sync()
+        s.day = QTimer(s); s.day.timeout.connect(lambda: s.notify_today()); s.day.start(10 * 60 * 1000)   # a new day while running
+        QShortcut(QKeySequence("Ctrl+Z"), s, s.undo)
         for i in range(4): QShortcut(QKeySequence(f"Ctrl+{i + 1}"), s, lambda i=i: s.go(i))
         QShortcut(QKeySequence("Ctrl+R"), s, s.record); QShortcut(QKeySequence("Ctrl+N"), s, lambda: s.go(1))
         QShortcut(QKeySequence("Ctrl+F"), s, s.find); QShortcut(QKeySequence("Ctrl+."), s, s.collapse)
@@ -964,7 +1140,51 @@ class Win(QMainWindow):
         g = (s.screen() or QGuiApplication.primaryScreen()).availableGeometry(); w = min(s.width(), g.width() - 48)
         s.resize(w, s.height()); s.move(g.x() + (g.width() - w) // 2, g.y() + g.height() - s.height() - 22)
     def closeEvent(s, e):
-        S.setValue("geo", f"{s.x()},{s.y()},{s.width()},{s.full_h if s.collapsed else s.height()}"); super().closeEvent(e)
+        S.setValue("geo", f"{s.x()},{s.y()},{s.width()},{s.full_h if s.collapsed else s.height()}")
+        if s.tray and not s.quitting:                                     # keep running in the tray for tomorrow's card
+            e.ignore(); s.hide()
+            if not S.value("tray_told"): S.setValue("tray_told", "1"); s.notify("Echo is still here", "It keeps running in the tray to show each day's card. Quit it from the tray icon.")
+            return
+        super().closeEvent(e); QApplication.quit()
+    def quit_all(s): s.quitting = True; s.close()
+    def bring(s, page=None):
+        """Show the window and put it in front, optionally on a page."""
+        s.showNormal(); s.raise_(); s.activateWindow(); s.hook()
+        if page is not None: s.go(page)
+        QTimer.singleShot(80, s.glass_apply)
+    def tray_sync(s):
+        """A tray / menu bar icon when Echo should stay running: with daily reminders on."""
+        want = cfg("remind", "1") != "0" and QSystemTrayIcon.isSystemTrayAvailable()
+        if want and not s.tray:
+            s.tray = QSystemTrayIcon(QIcon(logo(64)), s); s.tray.setToolTip("Echo")
+            m = QMenu(); m.addAction("Today's card", lambda: s.bring(0)); m.addAction("Talk to Echo", lambda: (s.bring(), s.record()))
+            m.addAction("My cards", lambda: s.bring(2)); m.addSeparator(); m.addAction("Quit Echo", s.quit_all); s.tray.setContextMenu(m); s._tm = m
+            s.tray.activated.connect(lambda r: s.bring(0) if r in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
+            s.tray.messageClicked.connect(lambda: s.bring(0)); s.tray.show()
+        elif not want and s.tray: s.tray.hide(); s.tray.deleteLater(); s.tray = None
+    def notify(s, title, body):
+        notify(title, body, s.tray, lambda: s.bring(0))
+    def notify_today(s, force=False):
+        """Once a day: today's card as a notification, unless the window is already showing it."""
+        today = datetime.date.today().isoformat()
+        if not force and (S.value("notified") == today or cfg("daily", "off") == "off" or (s.isVisible() and s.isActiveWindow())): return False
+        c = daily_card(s.cards)
+        if not c: return False
+        S.setValue("notified", today); s.notify(f"Echo · {c['title']}", f"{c['front']}\nOpen Echo to see the answer."); return True
+    def regroup(s):
+        if not s.cards: s.toast("No cards to sort yet"); return
+        s.toast("Sorting your cards…"); s._rg = Job(regroup, [dict(c) for c in s.cards])
+        def done(m):
+            for c in s.cards:
+                if c["id"] in m: c["topic"] = m[c["id"]]
+            save_cards(s.cards); s.pages[2].blobs.clear(); s.toast(f"Sorted into {len(set(m.values()))} topics"); s.go(2)
+        s._rg.ok.connect(done); s._rg.fail.connect(lambda e: s.toast("The AI couldn't sort them. Try again later")); s._rg.start()
+    def set_cat(s, i, name):
+        c = next((c for c in s.cards if c["id"] == i), None)
+        if not c: return
+        if name: c["cat"] = name
+        else: c.pop("cat", None)
+        save_cards(s.cards); s.pages[2].blobs.pop(i, None); s.pages[2].refresh(s.cards); s.toast(f"Moved to {group_of(c)}")
     def set_pin(s, on):
         s.pin = on; S.setValue("pin", "1" if on else "0"); s.setWindowFlag(Qt.WindowStaysOnTopHint, on); s._fx = None
         s.show(); s.hook(); QTimer.singleShot(80, s.glass_apply)          # changing a window flag re-creates the native window
@@ -1043,9 +1263,10 @@ class Win(QMainWindow):
             if not open_id: s.pages[2].sel = None; s.pages[2].fresh = set()
             s.pages[2].refresh(s.cards, open_id)
         if i == 3: s.pages[3].refresh()
-    def toast(s, msg):
-        s.tl.setText(msg); s.tl.adjustSize(); s.tl.move((s.fr.width() - s.tl.width()) // 2, s.fr.height() - s.tl.height() - 22)
-        s.tl.show(); s.tl.raise_(); QTimer.singleShot(2600, s.tl.hide)
+    def toast(s, msg, undo=False):
+        s.tlt.setText(msg); s.tlb.setVisible(undo); s.tl.layout().setContentsMargins(18, 7, 8 if undo else 18, 7); s.tl.adjustSize()
+        s.tl.move((s.fr.width() - s.tl.width()) // 2, s.fr.height() - s.tl.height() - 22)
+        s.tl.show(); s.tl.raise_(); s.tlh.start(6000 if undo else 2600)
     def add(s, c, msg="Card saved"): s.cards.insert(0, c); save_cards(s.cards); s.go(2, c["id"]); s.toast(msg)
     def handle(s, r):
         """Do what the broker decided."""
@@ -1057,16 +1278,24 @@ class Win(QMainWindow):
             simple = all(c.get("simple") for c in new)
             if n == 1: s.go(2, new[0]["id"])
             else: s.go(2); s.pages[2].refresh(s.cards, fresh=[c["id"] for c in new])
-            s.toast("The AI couldn't answer, so I made a simple card" if simple and n == 1 else f"{n} cards saved" if n > 1 else "Card saved")
+            s.toast("The AI couldn't answer, so I made a simple card" if simple and n == 1 else f"{n} cards saved" if n > 1 else f"Card saved in {group_of(new[0])}")
         elif a == "search": s.go(2); s.pages[2].find(q); s.toast(f"Cards about “{q}”" if q else "All your cards")
         elif a in ("open", "delete"):
             c = best_match(s.cards, q)
             if not c: cap.say(r.get("reply") and f"I couldn't find a card about “{q}”." or "I couldn't find that card."); return
-            s.go(2, c["id"])
-            if a == "delete": lib = s.pages[2]; lib.arm(lib.dl, c["id"]); s.toast("Click Delete to confirm")
+            if a == "delete": s.delete(c["id"])                             # Undo is right there in the message
+            else: s.go(2, c["id"])
         elif a == "today": s.go(0)
         else: cap.say(r.get("reply") or "I'm not sure what to do with that. Try saying it another way.")
-    def delete(s, i): s.cards = [c for c in s.cards if c["id"] != i]; save_cards(s.cards); s.go(2); s.toast("Deleted")
+    def delete(s, i):
+        k = next((n for n, c in enumerate(s.cards) if c["id"] == i), None)
+        if k is None: return
+        s.undo_buf = (k, s.cards.pop(k)); save_cards(s.cards); lib = s.pages[2]; lib.sel = None
+        s.go(2) if s.st.currentIndex() != 2 else lib.refresh(s.cards); s.toast(f"Deleted “{s.undo_buf[1]['title']}”", undo=True)
+    def undo(s):
+        if not s.undo_buf: return
+        k, c = s.undo_buf; s.undo_buf = None; s.cards.insert(min(k, len(s.cards)), c); save_cards(s.cards)
+        s.go(2, c["id"]); s.toast("Card is back")
 
 def load_fonts():
     for f in (HERE / "fonts").glob("*.ttf"): QFontDatabase.addApplicationFont(str(f))
@@ -1090,6 +1319,16 @@ def cardtest(out):
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--selftest": selftest(sys.argv[2], sys.argv[3]); sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "--cardtest": cardtest(sys.argv[2]); sys.exit(0)
-    app = QApplication(sys.argv); app.setApplicationName("Echo"); load_fonts()
-    app.setFont(QFont("Inter", 12)); app.setStyleSheet(QSS); app.setWindowIcon(QIcon(logo(256)))
-    w = Win(); w.dock(); w.show(); w.hook(); QTimer.singleShot(0, w.glass_apply); sys.exit(app.exec())
+    daily = "--daily" in sys.argv
+    app = QApplication(sys.argv); app.setApplicationName("Echo"); app.setQuitOnLastWindowClosed(False)
+    if already_running("daily" if daily else "show"): sys.exit(0)
+    load_fonts(); app.setFont(QFont("Inter", 12)); app.setStyleSheet(QSS); app.setWindowIcon(QIcon(logo(256)))
+    w = Win(); w.dock(); listen(w); mode = cfg("daily", "off")
+    if daily and mode == "notify":                                         # started at login: just the notification
+        def first():
+            sent = w.notify_today(force=True)
+            if not w.tray: QTimer.singleShot(60000 if sent else 0, lambda: None if w.isVisible() else app.quit())
+        QTimer.singleShot(3000, first)                                     # give the desktop a moment to finish logging in
+    elif daily and mode == "off": sys.exit(0)                              # a leftover login item: do nothing
+    else: w.bring(0 if daily else None)
+    sys.exit(app.exec())
