@@ -6,15 +6,17 @@
 
 **Say something you want to remember. Get it back as a flashcard, one a day.**
 
-[![Download for Windows](https://img.shields.io/badge/Download-installer.exe-f5f5f5?style=for-the-badge&logo=windows&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/installer.exe)
+[![Windows](https://img.shields.io/badge/Windows-.exe-f5f5f5?style=for-the-badge&logo=windows&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-windows.exe)
+[![macOS](https://img.shields.io/badge/macOS-.dmg-f5f5f5?style=for-the-badge&logo=apple&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-macos.dmg)
+[![Linux](https://img.shields.io/badge/Linux-.run-f5f5f5?style=for-the-badge&logo=linux&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-linux.run)
 
 ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![NVIDIA NIM](https://img.shields.io/badge/NVIDIA%20NIM-76B900?style=flat-square&logo=nvidia&logoColor=white) ![Whisper](https://img.shields.io/badge/Whisper-offline%20voice-0a0a0a?style=flat-square) ![Qwen](https://img.shields.io/badge/Qwen%202.5-offline%20AI-0a0a0a?style=flat-square)
 
 </div>
 
-Echo is a small desktop app for remembering things. Click the ghost and talk. Echo writes down what you said and turns it into a flashcard. Every day it shows you one card, so what you learned sticks.
+Echo is a small desktop app for remembering things. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
 
-It lives in a slim black and white panel at the bottom of your screen, over frosted glass, like a native Mac app.
+It lives in a slim black and white panel at the bottom of your screen, over frosted glass, with a big soft cartoon ghost peeking through, like a native Mac app.
 
 <p align="center">
   <img src="assets/today.png" width="48%" alt="Today">
@@ -26,23 +28,28 @@ It lives in a slim black and white panel at the bottom of your screen, over fros
 
 ## Install
 
-1. Download **[installer.exe](https://github.com/lipezwx/echo/releases/latest/download/installer.exe)**
-2. Open it and click **Install**. No admin rights needed
-3. Open Echo, go to **New card** and click the ghost
+| System | Download | How |
+| --- | --- | --- |
+| Windows 10 and 11 | **[echo-installer-windows.exe](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-windows.exe)** | Open it and click **Install**. No admin rights needed |
+| macOS 14+ (Apple Silicon) | **[echo-installer-macos.dmg](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-macos.dmg)** | Drag Echo to Applications. The first time, right-click Echo and choose **Open**, since the app isn't notarized by Apple |
+| Linux (x86-64) | **[echo-installer-linux.run](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-linux.run)** | Run `sh echo-installer-linux.run`. Echo appears in your app menu, or run `echo-app`. Remove it with `sh echo-installer-linux.run --uninstall` |
 
-Voice and smart cards work right away. The speech model and the AI are included and run on your computer, so nothing you say leaves it and Echo works offline. The installer is about 1.2 GB because of them.
+Then open Echo, go to **New card** and click the ghost.
+
+Voice and smart cards work right away. The speech model and the AI are included and run on your computer, so nothing you say leaves it and Echo works offline. Each installer is about 1.2 GB because of them.
 
 ## What it does
 
+- **An AI that listens.** What you say goes to an AI agent that works out what you want. Talk about three topics and you get three cards. Say *find my cards about chemistry*, *open the card on black holes*, *delete the mitochondria card* (you still confirm with a click), *show me today's card*, or ask a question and get a short answer. Without AI, a few clear commands still work by keyword
 - **Talk or type.** Speech is turned into text offline with Whisper, in English, Portuguese, Spanish and more, with a live sound meter while you talk
 - **Smart flashcards.** The AI finds the main topic and makes it the card's title, like *Photosynthesis* or *Compound interest*. Every card has a question, a short answer, why it's true, and three questions that go from remembering to using it. If you get a fact wrong, the card has the right one
 - **One card a day.** Today's card stays the same all day, and you can ask for another
 - **Always smart.** A built-in AI (Qwen 2.5) makes every card on your computer, no key or internet needed
-- **My cards.** Your cards in a list, with the open card beside it. Search them all. Deleting takes two clicks, so nothing goes by accident
+- **My cards.** All your cards as a grid of flashcards that flows to fit the window. Click one to flip it, click ↗ to open everything on it. New cards are outlined. Search them all. Deleting takes two clicks, so nothing goes by accident
 
 ## The panel
 
-- **Wide and low.** Echo opens at the bottom centre of your screen. Every screen has two sides, so nothing needs a long scroll: the card and its questions, the ghost and your words, the list and the open card
+- **Wide and low.** Echo opens at the bottom centre of your screen. Every screen has two sides, so nothing needs a long scroll: the card and its questions, the ghost and your words
 - **Record from anywhere.** The **Record** button in the top strip works on every tab. Press it, talk, press it again
 - **Collapse it.** Click the third dot, or double-click the top strip, and the panel shrinks to just the strip. Click any tab to open it again
 - **Stays on top.** The pin keeps Echo above your other windows. Click it to let go
@@ -50,7 +57,7 @@ Voice and smart cards work right away. The speech model and the AI are included 
 
 ## Smart cards
 
-Pick the engine in **Settings, Smart cards**.
+Pick the engine in **Settings, Smart cards**. The same engine powers the voice agent; turn the agent off in **Settings, Voice, AI decides what to do** to make everything you say a single card.
 
 | Engine | What you need | Notes |
 | --- | --- | --- |
@@ -82,8 +89,8 @@ On a Mac, use ⌘ where it says Ctrl.
 | Ctrl+N | New card |
 | Ctrl+F | Search your cards |
 | Ctrl+. | Collapse or open the panel |
-| Ctrl+Enter | Make the card |
-| Space | Flip today's card |
+| Ctrl+Enter | Send what you typed |
+| Space | Flip the card in focus |
 
 ## Run from source
 

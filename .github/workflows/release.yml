@@ -1,4 +1,4 @@
-name: Build Windows installer
+name: Build installers
 
 on:
   push:
@@ -10,8 +10,24 @@ permissions:
   contents: write
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            sep: ";"
+            icon: assets/icon.ico
+          - os: ubuntu-22.04
+            name: linux
+            sep: ":"
+            icon: assets/icon.png
+          - os: macos-14
+            name: macos
+            sep: ":"
+            icon: assets/icon.png
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -19,10 +35,19 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: System libraries (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libpulse0 libgstreamer-plugins-base1.0-0 espeak-ng
+
       - name: Install dependencies
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements.txt pyinstaller huggingface_hub
+          pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu \
+            -r requirements.txt pyinstaller huggingface_hub pillow
 
       - name: Download the Whisper voice model (bundled, so voice works offline)
         run: python -c "from faster_whisper import download_model; download_model('base', output_dir='models/whisper-base')"
@@ -30,62 +55,111 @@ jobs:
       - name: Download the built-in AI model, Qwen 2.5 (bundled, so smart cards work offline)
         run: python -c "from huggingface_hub import hf_hub_download; hf_hub_download('Qwen/Qwen2.5-1.5B-Instruct-GGUF', 'qwen2.5-1.5b-instruct-q4_k_m.gguf', local_dir='models/qwen')"
 
-      - name: Make a test recording with Windows text-to-speech
-        shell: powershell
-        run: |
-          Add-Type -AssemblyName System.Speech
-          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-          $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
-          $s.SetOutputToWaveFile("$PWD\test.wav", $f)
-          $s.Speak("Photosynthesis turns sunlight into chemical energy.")
-          $s.Dispose()
-
-      - name: Build Echo.exe
+      - name: Build Echo
+        shell: bash
         run: >
-          pyinstaller echo.py --name Echo --windowed --noconfirm --icon assets/icon.ico
-          --add-data "fonts;fonts" --add-data "models;models"
+          pyinstaller echo.py --name Echo --windowed --noconfirm --icon ${{ matrix.icon }}
+          --osx-bundle-identifier io.github.lipezwx.echo
+          --add-data "fonts${{ matrix.sep }}fonts" --add-data "models${{ matrix.sep }}models"
           --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all llama_cpp
           --collect-data av --hidden-import av
 
-      - name: Prove voice works inside the built app
-        shell: powershell
+      - name: Find the app binary
+        id: bin
+        shell: bash
         run: |
-          Start-Process -FilePath "dist\Echo\Echo.exe" -ArgumentList "--selftest","$PWD\test.wav","$PWD\heard.txt" -Wait
-          $t = Get-Content heard.txt -Raw
-          Write-Host "Heard: $t"
-          if ($t -notmatch "(?i)photosynthesis|sunlight|energy") { throw "Voice self-test failed" }
+          case "${{ matrix.name }}" in
+            windows) echo "exe=dist/Echo/Echo.exe" >> "$GITHUB_OUTPUT" ;;
+            linux)   echo "exe=dist/Echo/Echo" >> "$GITHUB_OUTPUT" ;;
+            macos)   echo "exe=dist/Echo.app/Contents/MacOS/Echo" >> "$GITHUB_OUTPUT" ;;
+          esac
 
-      - name: Prove the built-in AI makes a card inside the built app
-        shell: powershell
+      - name: Make a test recording with text-to-speech
+        shell: bash
         run: |
-          Start-Process -FilePath "dist\Echo\Echo.exe" -ArgumentList "--cardtest","$PWD\card.json" -Wait
-          $c = Get-Content card.json -Raw -Encoding UTF8 | ConvertFrom-Json
-          Write-Host "Title: $($c.title)  ($($c.seconds) s)"
-          Write-Host "Front: $($c.front)"
-          if (-not $c.title -or $c.questions.Count -ne 3) { throw "AI self-test failed" }
+          case "${{ matrix.name }}" in
+            windows) powershell -Command "Add-Type -AssemblyName System.Speech; \$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); \$s.SetOutputToWaveFile('$PWD\test.wav', \$f); \$s.Speak('Photosynthesis turns sunlight into chemical energy.'); \$s.Dispose()" ;;
+            linux)   espeak-ng -s 140 -w test.wav "Photosynthesis turns sunlight into chemical energy." ;;
+            macos)   say -o test.wav --data-format=LEI16@16000 "Photosynthesis turns sunlight into chemical energy." ;;
+          esac
+
+      - name: Prove voice works inside the built app
+        shell: bash
+        run: |
+          if [ "${{ matrix.name }}" = windows ]; then
+            powershell -Command "Start-Process -FilePath '${{ steps.bin.outputs.exe }}' -ArgumentList '--selftest','$PWD\test.wav','$PWD\heard.txt' -Wait"
+          else
+            QT_QPA_PLATFORM=offscreen "${{ steps.bin.outputs.exe }}" --selftest "$PWD/test.wav" "$PWD/heard.txt"
+          fi
+          echo "Heard: $(cat heard.txt)"
+          grep -Eiq "photosynthesis|sunlight|energy" heard.txt
+
+      - name: Prove the built-in AI makes a card and the broker routes speech
+        shell: bash
+        run: |
+          if [ "${{ matrix.name }}" = windows ]; then
+            powershell -Command "Start-Process -FilePath '${{ steps.bin.outputs.exe }}' -ArgumentList '--cardtest','$PWD\card.json' -Wait"
+          else
+            QT_QPA_PLATFORM=offscreen "${{ steps.bin.outputs.exe }}" --cardtest "$PWD/card.json"
+          fi
+          cat card.json
+          python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); sys.exit(0 if c['title'] and len(c['questions'])==3 and c['broker']=='cards' else 1)"
 
       - name: Read version from echo.py
         id: ver
         shell: bash
         run: python -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo.py",encoding="utf-8").read())[1])' >> "$GITHUB_OUTPUT"
 
-      - name: Build installer.exe
+      - name: Windows installer (.exe)
+        if: matrix.name == 'windows'
         shell: powershell
         run: |
           $env:ECHO_VERSION = "${{ steps.ver.outputs.v }}"
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\echo.iss
 
+      - name: Linux installer (.run)
+        if: matrix.name == 'linux'
+        run: |
+          cp assets/icon.png dist/Echo/icon.png
+          tar -C dist -czf dist/echo.tgz Echo
+          cat installer/linux-install.sh dist/echo.tgz > dist/echo-installer-linux.run
+          chmod +x dist/echo-installer-linux.run
+          HOME=$(mktemp -d) sh dist/echo-installer-linux.run   # the installer must install cleanly
+
+      - name: macOS installer (.dmg)
+        if: matrix.name == 'macos'
+        run: |
+          codesign --force --deep --sign - dist/Echo.app       # ad-hoc signature so Apple Silicon will run it
+          mkdir -p dmg && cp -R dist/Echo.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Echo" -srcfolder dmg -ov -format UDZO dist/echo-installer-macos.dmg
+
       - uses: actions/upload-artifact@v4
         with:
-          name: installer
-          path: dist/installer.exe
+          name: echo-installer-${{ matrix.name }}
+          path: |
+            dist/echo-installer-windows.exe
+            dist/echo-installer-linux.run
+            dist/echo-installer-macos.dmg
+          if-no-files-found: error
 
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version from echo.py
+        id: ver
+        run: python3 -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo.py",encoding="utf-8").read())[1])' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
           name: Echo ${{ steps.ver.outputs.v }}
           target_commitish: ${{ github.sha }}
-          files: dist/installer.exe
+          files: out/*
           generate_release_notes: true

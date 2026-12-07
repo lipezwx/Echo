@@ -9,10 +9,10 @@ from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QRectF, QPoin
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QBrush, QPixmap, QImage, QIcon, QTransform, QFontDatabase,
                            QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication, QCursor)
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
-    QPushButton, QFrame, QScrollArea, QStackedWidget, QTextEdit, QLineEdit, QButtonGroup)
+    QPushButton, QFrame, QScrollArea, QStackedWidget, QTextEdit, QLineEdit, QButtonGroup, QGridLayout)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: pure black and white, over frosted glass ----------
@@ -177,27 +177,93 @@ def local_llm():
                            n_threads=max(2, min(8, (os.cpu_count() or 4) // 2)))
     return _local
 
-def ask_local(text):
+def ask_local(text, sys_=SYS, schema=SCHEMA, tokens=700):
     m = local_llm()
-    with _llock:                                                          # one card at a time on the same model
-        r = m.create_chat_completion(messages=[{"role": "system", "content": SYS}, {"role": "user", "content": text}],
-                                     response_format={"type": "json_object", "schema": SCHEMA}, temperature=.2, max_tokens=700)
+    with _llock:                                                          # one request at a time on the same model
+        r = m.create_chat_completion(messages=[{"role": "system", "content": sys_}, {"role": "user", "content": text}],
+                                     response_format={"type": "json_object", "schema": schema}, temperature=.2, max_tokens=tokens)
     return r["choices"][0]["message"]["content"]
 
-def ask_nvidia(text):
-    body = json.dumps({"model": cfg("llm", NV_DEFAULT), "temperature": .3, "max_tokens": 900,
-                       "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": text}]}).encode()
+def ask_nvidia(text, sys_=SYS, schema=None, tokens=900):
+    body = json.dumps({"model": cfg("llm", NV_DEFAULT), "temperature": .3, "max_tokens": tokens,
+                       "messages": [{"role": "system", "content": sys_}, {"role": "user", "content": text}]}).encode()
     r = urllib.request.Request(cfg("base", NV_BASE).rstrip("/") + "/chat/completions", body,
                                {"Content-Type": "application/json", "Authorization": "Bearer " + cfg("key")})
     return json.load(urllib.request.urlopen(r, timeout=60))["choices"][0]["message"]["content"]
 
+def engines():
+    return ([("nvidia", ask_nvidia)] if cfg("engine", "local") == "nvidia" and cfg("key") else []) + [("local", ask_local)]
+
 def make_card(text):
     """NVIDIA first if you picked it, then the built-in AI, then a simple card from your own words. Never fails."""
-    tries = ([("nvidia", ask_nvidia)] if cfg("engine", "local") == "nvidia" and cfg("key") else []) + [("local", ask_local)]
-    for name, ask in tries:
+    for name, ask in engines():
         try: return {**parse(ask(text), text), "by": name}
         except Exception as e: log(f"{name} AI failed: {e}")
     return offline_card(text)
+
+# ---------- the broker: an AI agent that decides what to do with what you said ----------
+ACTIONS = ("cards", "search", "open", "delete", "today", "answer")
+BROKER = ("You are Echo's assistant inside a flashcard app. The user just spoke (speech to text, so expect small transcription errors). "
+          "Decide what they want and reply ONLY with JSON:\n"
+          '{"action": one of "cards", "search", "open", "delete", "today", "answer",\n'
+          ' "items": only for "cards": a list of 1 to 5 separate things to remember. If the user talks about several different topics, '
+          'make one item per topic. Rewrite each item as a short self-contained note in the user\'s language, keeping every fact they said,\n'
+          ' "query": for "search", "open" and "delete": the few words that name the card or topic,\n'
+          ' "reply": one short sentence for the user in their language; for "answer" this is the answer itself, 1 to 3 sentences}\n'
+          'Choose "cards" when the user explains facts or ideas, or asks for cards about topics. "search" when they want to find or list cards. '
+          '"open" when they want to see one specific card. "delete" when they want to remove a card. "today" when they want today\'s card or to review. '
+          '"answer" when they ask a question and don\'t want a card. Plain text only, no markdown.')
+BSCHEMA = {"type": "object", "required": ["action", "reply"], "properties": {
+    "action": {"type": "string", "enum": list(ACTIONS)}, "reply": {"type": "string"}, "query": {"type": "string"},
+    "items": {"type": "array", "maxItems": 5, "items": {"type": "string"}}}}
+
+RULES = [("delete", r"\b(delete|remove|erase|apag\w*|exclu\w*|remov\w*|borr\w*|elimin\w*)\b"),
+         ("search", r"\b(find|search|look for|list|show me (?:my )?cards|procur\w*|busc\w*|encontr\w*|mostr\w* (?:meus |mis )?(?:cart|card))"),
+         ("today", r"\b(today'?s card|review|card of the day|carta? do dia|cart[aã]o de hoje|revis\w*|tarjeta de hoy|repas\w*)\b")]
+
+def rule_broker(text):
+    """Without AI: a few clear commands by keyword, everything else becomes a card."""
+    low = text.lower().strip()
+    for act, pat in RULES:
+        m = re.search(pat, low)
+        if m and len(low.split()) <= 12:
+            q = re.sub(r"\b(the|a|an|my|card|cards|about|on|o|a|os|as|meu|meus|cart\w*|sobre|de|do|da|el|la|mi|mis|tarjeta\w*)\b", " ", low[m.end():])
+            return {"action": act, "query": " ".join(q.split()), "reply": "", "items": []}
+    return {"action": "cards", "items": [text], "reply": "", "query": ""}
+
+def read_broker(raw, text):
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S)
+    o = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))
+    a = str(o.get("action", "")).strip().lower()
+    if a not in ACTIONS: raise ValueError(f"unknown action {a!r}")
+    items = [strip_md(x) for x in o.get("items") or [] if isinstance(x, str) and x.strip()][:5]
+    if a == "cards" and not items: items = [text]
+    return {"action": a, "items": items, "query": strip_md(o.get("query") or ""), "reply": strip_md(o.get("reply") or "")}
+
+def broker(text):
+    """Ask the AI what the user wants. Falls back to keyword rules, so it never fails."""
+    for name, ask in engines():
+        try: return {**read_broker(ask(text, BROKER, BSCHEMA, 500), text), "by": name}
+        except Exception as e: log(f"{name} broker failed: {e}")
+    return rule_broker(text)
+
+def route(text, smart=True):
+    """Decide, then do the slow part (making cards) here on the worker thread."""
+    r = broker(text) if smart else {"action": "cards", "items": [text], "reply": "", "query": ""}
+    if r["action"] == "cards":
+        r["cards"] = [{"id": uuid.uuid4().hex, "created": time.time() + i * 1e-3, "source": it, **make_card(it)}
+                      for i, it in enumerate(r["items"])]
+    return r
+
+def best_match(cards, q):
+    """The card whose title and text share the most words with q."""
+    words = {w for w in re.findall(r"\w+", q.lower()) if len(w) > 2 and w not in STOP}
+    if not words: return None
+    def score(c):
+        t = set(re.findall(r"\w+", c["title"].lower())); body = set(re.findall(r"\w+", (c["front"] + " " + c.get("source", "")).lower()))
+        return 3 * len(words & t) + len(words & body)
+    c = max(cards, key=score, default=None)
+    return c if c and score(c) > 0 else None
 
 def log(msg):
     """Note problems in echo.log; the packaged app has no console to print to."""
@@ -290,6 +356,24 @@ def blur_behind(win, on=True):
         pass
     return False
 
+def big_ghost(h, alpha=20):
+    """A big, friendly cartoon ghost, soft as if seen through frosted glass: drawn small, then scaled up to blur it."""
+    k = 6; s = max(8, int(h / k)); w = s / 1.1
+    pm = QPixmap(int(w * 1.5), int(s * 1.25)); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    x, y = w * .25, s * .08
+    t = QTransform(); t.translate(x, y); t.scale(w, s); body = t.map(GP)
+    p.fillPath(body, QColor(255, 255, 255, alpha))
+    p.setPen(QPen(QColor(255, 255, 255, alpha + 14), max(1.0, w * .035))); p.setBrush(Qt.NoBrush); p.drawPath(body)
+    p.setPen(Qt.NoPen); p.setBrush(QColor(0, 0, 0, 52))
+    for ex in (.34, .66): p.drawEllipse(QPointF(x + ex * w, y + .42 * s), w * .085, w * .12)          # big round eyes
+    p.setBrush(QColor(255, 255, 255, alpha + 25))
+    for ex in (.36, .68): p.drawEllipse(QPointF(x + ex * w, y + .38 * s), w * .025, w * .03)          # a spark in each eye
+    p.setBrush(QColor(0, 0, 0, 40)); p.drawEllipse(QPointF(x + .5 * w, y + .6 * s), w * .06, w * .07)  # a small "oo" mouth
+    p.setBrush(QColor(255, 255, 255, alpha // 2 + 6))
+    for ex in (.2, .8): p.drawEllipse(QPointF(x + ex * w, y + .55 * s), w * .07, w * .04)              # cheeks
+    p.end()
+    return pm.scaled(int(pm.width() * k), int(pm.height() * k), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+
 def grain(n=96, a=14):
     """A tiny tile of noise that gives the glass a little texture."""
     img, rnd = QImage(n, n, QImage.Format_ARGB32), random.Random(3)
@@ -328,7 +412,11 @@ class Frame(QWidget):
         p.fillPath(path, QColor(10, 10, 10, key[2]))
         sheen = QLinearGradient(0, 0, 0, s.height() * .7); sheen.setColorAt(0, QColor(255, 255, 255, 22)); sheen.setColorAt(1, QColor(255, 255, 255, 0))
         p.fillPath(path, sheen)
-        p.setClipPath(path); p.fillRect(s.rect(), QBrush(s.noise)); p.setClipping(False)
+        p.setClipPath(path)
+        bg = big_ghost(s.height() * 1.05); p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.save(); p.translate(s.width() * .74, s.height() * .56); p.rotate(-8)                # tilted, peeking from the lower right
+        p.drawPixmap(QPointF(-bg.width() / 2, -bg.height() / 2), bg); p.restore()
+        p.fillRect(s.rect(), QBrush(s.noise)); p.setClipping(False)
         p.setPen(QPen(QColor(255, 255, 255, 46), 1)); p.setBrush(Qt.NoBrush); p.drawPath(path)
         p.end(); s.cache = (key, pm); return pm
     def paintEvent(s, e):
@@ -428,6 +516,16 @@ QScrollArea, #page {{ background:transparent; border:0; }}
 #flip[back="true"] {{ border-color:rgba(255,255,255,160); }}
 #q {{ font-family:{SERIF}; font-size:28px; color:{WHITE}; }}
 #ans {{ font-size:17px; color:{WHITE}; }}
+#tile {{ background:rgba(255,255,255,13); border:1px solid rgba(255,255,255,40); border-radius:16px; }}
+#tile:hover {{ background:rgba(255,255,255,20); border-color:rgba(255,255,255,90); }}
+#tile:focus {{ border-color:rgba(255,255,255,170); }}
+#tile[back="true"] {{ background:rgba(255,255,255,30); border-color:rgba(255,255,255,150); }}
+#tile[new="true"] {{ border-color:rgba(255,255,255,200); }}
+#tq {{ font-family:{SERIF}; font-size:21px; color:{WHITE}; }}
+#ta {{ font-size:15px; color:{WHITE}; }}
+QPushButton#open {{ padding:0; border-radius:8px; font-size:14px; background:transparent; border:1px solid transparent; color:{MUT}; }}
+QPushButton#open:hover {{ color:{WHITE}; border-color:{LINE}; background:rgba(255,255,255,14); }}
+#reply {{ background:rgba(255,255,255,16); border:1px solid rgba(255,255,255,60); border-radius:14px; }}
 #pill {{ color:{WHITE}; background:rgba(255,255,255,26); border-radius:9px; padding:2px 10px; font-size:12px; font-weight:600; }}
 #toast {{ background:{WHITE}; color:{BG}; border-radius:15px; padding:8px 18px; font-weight:600; font-size:14px; }}
 #status {{ color:{WHITE}; font-size:14px; }}
@@ -600,49 +698,83 @@ class Today(QWidget):
         s.right.section("Why it's true" if not c.get("simple") else "Your notes"); s.right.card(L(c["reasoning"], "body"), pad=(18, 14, 18, 14))
         QTimer.singleShot(0, s.flipw.setFocus)
 
-class Row(QPushButton):
-    """One card in the list on My cards."""
-    def __init__(s, title, sub, sel):
-        super().__init__(); s.setObjectName("item"); s.setProperty("sel", sel); s.setCursor(Qt.PointingHandCursor); s.setFixedHeight(54)
-        v = QVBoxLayout(s); v.setContentsMargins(12, 8, 12, 8); v.setSpacing(1)
-        a, b = QLabel(title), QLabel(sub); a.setObjectName("it"); b.setObjectName("is")
-        for w in (a, b): w.setAttribute(Qt.WA_TransparentForMouseEvents); v.addWidget(w)
+class Tile(QFrame):
+    """One flashcard in the grid. Click to flip it; the arrow opens the whole card."""
+    W, H = 250, 196
+    def __init__(s, c, on_open, new=False):
+        super().__init__(); s.setObjectName("tile"); s.c, s.back = c, False; s.setProperty("new", new)
+        s.setCursor(Qt.PointingHandCursor); s.setFocusPolicy(Qt.StrongFocus); s.setMinimumSize(s.W - 30, s.H); s.setMaximumHeight(s.H)
+        v = QVBoxLayout(s); v.setContentsMargins(18, 14, 14, 12); v.setSpacing(8)
+        top = QHBoxLayout(); top.setSpacing(6); s.k = L(c["title"], "pill", False); s.k.setMaximumWidth(s.W - 80)
+        op = QPushButton("↗"); op.setObjectName("open"); op.setCursor(Qt.PointingHandCursor); op.setFixedSize(28, 24)
+        op.setToolTip("Open the whole card"); op.clicked.connect(lambda: on_open(c["id"]))
+        top.addWidget(s.k); top.addStretch(); top.addWidget(op); v.addLayout(top)
+        s.t = L(c["front"], "tq"); s.t.setAlignment(Qt.AlignLeft | Qt.AlignTop); v.addWidget(s.t, 1)
+        when = datetime.date.fromtimestamp(c["created"]).strftime("%b %d") if c.get("created") else ""
+        s.h = L(f"{when}  ·  click to flip" if when else "click to flip", "is", False); v.addWidget(s.h)
+    def flip(s):
+        s.back = not s.back; s.setProperty("back", s.back); repolish(s)
+        s.t.setText(s.c["back"] if s.back else s.c["front"]); s.t.setObjectName("ta" if s.back else "tq"); repolish(s.t)
+    def mousePressEvent(s, e):
+        if e.button() == Qt.LeftButton: s.flip()
+    def mouseDoubleClickEvent(s, e): pass
+    def keyPressEvent(s, e):
+        if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter): s.flip()
+        else: super().keyPressEvent(e)
+
+class Grid(QWidget):
+    """Lays its tiles out in as many columns as fit, and re-flows when the window is resized."""
+    def __init__(s):
+        super().__init__(); s.g = QGridLayout(s); s.g.setContentsMargins(0, 0, 0, 0); s.g.setSpacing(14); s.tiles, s.cols = [], 0
+    def set(s, tiles):
+        wipe(s.g); s.tiles = tiles; s.cols = 0; s.flow()
+    def flow(s):
+        cols = max(1, (s.width() + 14) // (Tile.W + 14)) if s.width() > 50 else 3
+        if cols == s.cols and s.g.count() == len(s.tiles): return
+        s.cols = cols
+        while s.g.count(): s.g.takeAt(0)
+        for i, t in enumerate(s.tiles): s.g.addWidget(t, i // cols, i % cols)
+        for c in range(8): s.g.setColumnStretch(c, 1 if c < cols else 0)
+        s.g.setRowStretch(max(1, (len(s.tiles) + cols - 1) // cols), 1)
+    def resizeEvent(s, e): s.flow(); super().resizeEvent(e)
 
 class Library(QWidget):
-    """A list of your cards on the left and the open card on the right."""
+    """All your cards as a grid of flashcards, with search. Open one to see everything on it."""
     def __init__(s, win):
-        super().__init__(); s.win = win; s.sel = None
-        h = QHBoxLayout(s); h.setContentsMargins(26, 4, 18, 18); h.setSpacing(24)
-        lw = QWidget(); lw.setFixedWidth(280); lv = QVBoxLayout(lw); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(8)
-        s.count = L("", "over", False); lv.addWidget(s.count)
-        s.search = QLineEdit(); s.search.setPlaceholderText("Search your cards"); s.search.setClearButtonEnabled(True)
+        super().__init__(); s.win = win; s.sel = None; s.fresh = set(); s.blobs = {}
+        v = QVBoxLayout(s); v.setContentsMargins(26, 4, 18, 18); v.setSpacing(10)
+        bar = QHBoxLayout(); bar.setSpacing(12); s.count = L("", "h2", False); bar.addWidget(s.count)
+        s.hint = L("Click a card to flip it", "mut", False); bar.addWidget(s.hint, 0, Qt.AlignBottom); bar.addStretch()
+        s.search = QLineEdit(); s.search.setPlaceholderText("Search your cards"); s.search.setClearButtonEnabled(True); s.search.setFixedWidth(300)
         s.deb = QTimer(s); s.deb.setSingleShot(True); s.deb.setInterval(150)       # wait for a pause in typing
-        s.deb.timeout.connect(lambda: s.refresh(s.win.cards, list_only=True)); s.blobs = {}
-        s.search.textChanged.connect(lambda _: s.deb.start()); lv.addWidget(s.search)
-        s.list = Col(); lv.addWidget(s.list, 1); s.detail = Col(); h.addWidget(lw); h.addWidget(s.detail, 1)
+        s.deb.timeout.connect(lambda: s.refresh(s.win.cards)); s.search.textChanged.connect(lambda _: s.deb.start())
+        s.back = QPushButton("←  All cards"); s.back.setObjectName("link"); s.back.setCursor(Qt.PointingHandCursor); s.back.clicked.connect(s.close_card)
+        bar.addWidget(s.back); bar.addWidget(s.search); v.addLayout(bar)
+        s.pages = QStackedWidget(); s.gridcol = Col(); s.grid = Grid(); s.gridcol.v.addWidget(s.grid); s.detail = Col()
+        s.pages.addWidget(s.gridcol); s.pages.addWidget(s.detail); v.addWidget(s.pages, 1)
     def blob(s, c):
         if c["id"] not in s.blobs: s.blobs[c["id"]] = json.dumps(c, ensure_ascii=False).lower()
         return s.blobs[c["id"]]
-    def refresh(s, cards, open_id=None, list_only=False):
+    def refresh(s, cards, open_id=None, fresh=()):
+        if fresh: s.fresh = set(fresh)
         if open_id: s.sel = open_id
-        if s.sel not in {c["id"] for c in cards}: s.sel = cards[0]["id"] if cards else None
-        n = len(cards); s.count.setText(f"{n} card{'s' if n != 1 else ''}"); s.search.setVisible(bool(cards))
-        s.list.clear()
-        q = s.search.text().strip().lower()
-        shown = [c for c in cards if not q or q in s.blob(c)]
-        if not cards: s.list.v.addWidget(L("No cards yet.", "mut"))
-        elif not shown: s.list.v.addWidget(L("Nothing found. Try another word.", "mut"))
-        for c in shown:
-            r = Row(c["title"], datetime.date.fromtimestamp(c["created"]).strftime("%b %d, %Y") if c.get("created") else "", c["id"] == s.sel)
-            r.clicked.connect(lambda _=False, i=c["id"]: s.pick(i)); s.list.v.addWidget(r)
-        if list_only: return
-        s.detail.clear(); cur = next((c for c in cards if c["id"] == s.sel), None)
-        if cur: s.show_card(cur)
-        else:
-            s.detail.v.addWidget(L("Nothing here yet", "h2")); s.detail.v.addWidget(L("Make a card in New card and it will show up here.", "mut"))
+        if s.sel not in {c["id"] for c in cards}: s.sel = None
+        n = len(cards); s.count.setText(f"{n} card{'s' if n != 1 else ''}" if cards else "My cards")
+        s.search.setVisible(bool(cards) and not s.sel); s.back.setVisible(bool(s.sel)); s.hint.setVisible(bool(cards) and not s.sel)
+        if s.sel:
+            s.detail.clear(); s.show_card(next(c for c in cards if c["id"] == s.sel)); s.pages.setCurrentIndex(1); return
+        s.pages.setCurrentIndex(0)
+        q = s.search.text().strip().lower(); shown = [c for c in cards if not q or q in s.blob(c)]
+        while s.gridcol.v.count() > 1: i = s.gridcol.v.takeAt(1); i.widget() and i.widget().deleteLater()
+        s.grid.set([Tile(c, s.open, c["id"] in s.fresh) for c in shown])
+        if not cards:
+            s.gridcol.v.addWidget(L("Nothing here yet. Talk to Echo in New card and your flashcards show up here.", "mut"))
             b = QPushButton("Make a card"); b.setObjectName("pri"); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda: s.win.go(1))
-            s.detail.v.addWidget(b, 0, Qt.AlignLeft); s.detail.v.addWidget(Art())
-    def pick(s, i): s.sel = i; s.refresh(s.win.cards)
+            s.gridcol.v.addWidget(b, 0, Qt.AlignLeft); s.gridcol.v.addWidget(Art())
+        elif not shown: s.gridcol.v.addWidget(L("Nothing found. Try another word.", "mut"))
+    def open(s, i): s.sel = i; s.refresh(s.win.cards)
+    def close_card(s): s.sel = None; s.refresh(s.win.cards)
+    def find(s, q): s.sel = None; s.search.setText(q); s.refresh(s.win.cards)
     def show_card(s, c):
         d = s.detail; top = QHBoxLayout(); top.addWidget(L(c["title"], "h2"), 1)
         if c.get("created"): top.addWidget(L(datetime.date.fromtimestamp(c["created"]).strftime("%b %d"), "mut", False), 0, Qt.AlignTop)
@@ -651,7 +783,7 @@ class Library(QWidget):
         d.section("Test yourself"); d.card(*[QA(x["q"], x["a"], i == 0) for i, x in enumerate(c["questions"])], pad=(18, 0, 18, 0))
         d.section("Your notes" if c.get("simple") else "Why it's true"); d.card(L(c["reasoning"], "body"), pad=(18, 14, 18, 14))
         dl = QPushButton("Delete"); dl.setObjectName("danger"); dl.setCursor(Qt.PointingHandCursor)
-        dl.clicked.connect(lambda _, b=dl, i=c["id"]: s.arm(b, i)); r = QHBoxLayout(); r.addStretch(); r.addWidget(dl); d.v.addSpacing(4); d.v.addLayout(r)
+        s.dl = dl; dl.clicked.connect(lambda _, b=dl, i=c["id"]: s.arm(b, i)); r = QHBoxLayout(); r.addStretch(); r.addWidget(dl); d.v.addSpacing(4); d.v.addLayout(r)
     def arm(s, b, i):
         if b.property("armed"): s.win.delete(i); return
         b.setProperty("armed", True); b.setText("Click again to delete"); repolish(b)
@@ -666,11 +798,16 @@ class Capture(QWidget):
         s.mic = Mic(); s.mic.clicked.connect(s.toggle); lv.addWidget(s.mic, 0, Qt.AlignHCenter)
         s.st = L("Click to talk", "status"); s.st.setAlignment(Qt.AlignCenter); s.st.setFixedWidth(250); lv.addWidget(s.st, 0, Qt.AlignHCenter); lv.addStretch()
         rv = QVBoxLayout(); rv.setSpacing(8)
-        rv.addWidget(L("What do you want to remember?", "h2")); rv.addWidget(L("Click the ghost and say it out loud. Click again when you're done.", "mut"))
+        rv.addWidget(L("Talk to Echo", "h2"))
+        rv.addWidget(L("Say what you want to remember, even several things at once, and Echo makes the cards. "
+                       "You can also ask it to find, open or delete a card, show today's card, or just ask a question.", "mut"))
         s.tx = QTextEdit(); s.tx.setAcceptRichText(False); s.tx.setPlaceholderText("What you say appears here. You can also type.")
         s.tx.textChanged.connect(s.sync); rv.addWidget(s.tx, 1)
-        s.go = QPushButton("Make card"); s.go.setObjectName("pri"); s.go.setCursor(Qt.PointingHandCursor); s.go.clicked.connect(s.make)
-        s.go.setToolTip(f"{MOD}Enter"); bot = QHBoxLayout(); bot.addWidget(L(f"{MOD}Enter makes the card", "mut", False)); bot.addStretch(); bot.addWidget(s.go); rv.addLayout(bot)
+        s.rep = QFrame(); s.rep.setObjectName("reply"); rl = QHBoxLayout(s.rep); rl.setContentsMargins(16, 10, 10, 10)
+        s.rept = L("", "body"); rl.addWidget(s.rept, 1); x = QPushButton("✕"); x.setObjectName("open"); x.setFixedSize(28, 24)
+        x.setCursor(Qt.PointingHandCursor); x.clicked.connect(s.rep.hide); rl.addWidget(x, 0, Qt.AlignTop); s.rep.hide(); rv.addWidget(s.rep)
+        s.go = QPushButton("Send"); s.go.setObjectName("pri"); s.go.setCursor(Qt.PointingHandCursor); s.go.clicked.connect(s.make)
+        s.go.setToolTip(f"{MOD}Enter"); bot = QHBoxLayout(); bot.addWidget(L(f"{MOD}Enter sends", "mut", False)); bot.addStretch(); bot.addWidget(s.go); rv.addLayout(bot)
         h.addLayout(lv, 0); h.addLayout(rv, 1)
         s.tick = QTimer(s); s.tick.timeout.connect(s.on_tick)
         QShortcut(QKeySequence("Ctrl+Return"), s.tx, s.make); QShortcut(QKeySequence("Ctrl+Enter"), s.tx, s.make)
@@ -702,23 +839,25 @@ class Capture(QWidget):
             s.job = Job(transcribe, audio); s.job.ok.connect(s.heard)
             s.job.fail.connect(lambda e: s.set_busy(False, "Couldn't understand the audio. Try again or type it.")); s.job.start()
     def set_busy(s, on, msg):
-        s.busy = on; s.mic.busy = on; s.st.setText(msg); s.sync(); s.win.rec_ui(False, busy=on)
+        s.busy = on; s.mic.busy = on; s.st.setText(msg or "Click to talk"); s.sync(); s.win.rec_ui(False, busy=on)
     def heard(s, t):
-        if t:
-            cur = s.tx.toPlainText().strip(); s.tx.setPlainText((cur + " " + t).strip() if cur else t)
-            s.set_busy(False, "Got it! Fix anything if needed, then press Make card.")
-        else: s.set_busy(False, "I didn't hear anything. Try again, a bit closer to the mic.")
+        if not t: s.set_busy(False, "I didn't hear anything. Try again, a bit closer to the mic."); return
+        cur = s.tx.toPlainText().strip(); s.tx.setPlainText((cur + " " + t).strip() if cur else t)
+        if cfg("broker", "1") != "0": s.set_busy(False, ""); s.make()                     # the AI takes it from here
+        else: s.set_busy(False, "Got it! Fix anything if needed, then press Send.")
     def make(s):
         t = s.tx.toPlainText().strip()
         if not t or not s.go.isEnabled(): return
-        s.go.setText("Thinking…"); s.set_busy(True, "Thinking about it…"); s.tx.setReadOnly(True)
-        s.job = Job(make_card, t); s.job.ok.connect(lambda o: s.done(o, t)); s.job.fail.connect(lambda e: s.done(offline_card(t), t)); s.job.start()
-    def done(s, o, t):
-        s.go.setText("Make card"); s.tx.setReadOnly(False); s.tx.clear(); s.set_busy(False, "Click to talk")
-        msg = ("The AI couldn't answer, so I made a simple card" if o.get("simple") else
-               "NVIDIA didn't answer, so the built-in AI made it" if o.get("by") == "local" and cfg("engine", "local") == "nvidia" else "Card saved")
-        s.win.add({"id": uuid.uuid4().hex, "created": time.time(), "source": t, **o}, msg)
-
+        s.rep.hide(); s.go.setText("Thinking…"); s.set_busy(True, "Thinking about what you said…"); s.tx.setReadOnly(True)
+        s.job = Job(route, t, cfg("broker", "1") != "0"); s.job.ok.connect(s.done)
+        s.job.fail.connect(lambda e: s.done({"action": "cards", "cards": [{"id": uuid.uuid4().hex, "created": time.time(), "source": t, **offline_card(t)}]}))
+        s.job.start()
+    def say(s, msg):
+        s.rept.setText(msg); s.rep.setVisible(bool(msg))
+    def done(s, r):
+        s.go.setText("Send"); s.tx.setReadOnly(False); s.set_busy(False, "Click to talk")
+        if r["action"] != "answer": s.tx.clear()
+        s.win.handle(r)
 class Setup(QWidget):
     """Voice and window on the left, smarter cards on the right."""
     def __init__(s, win):
@@ -733,7 +872,12 @@ class Setup(QWidget):
         for lab, box in (("Microphone", s.mic), ("Language you speak", s.lang)):
             box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); box.setMinimumContentsLength(8)
             cv = QVBoxLayout(); cv.setSpacing(4); cv.addWidget(L(lab, "label")); cv.addWidget(box); mh.addLayout(cv, 1)
-        a.card(mr, L("Voice works offline, right on this computer.", "mut"), pad=(18, 14, 18, 14))
+        s.smart = Switch(cfg("broker", "1") != "0"); s.smart.toggled.connect(lambda on: S.setValue("broker", "1" if on else "0"))
+        sr = QWidget(); sh = QHBoxLayout(sr); sh.setContentsMargins(0, 6, 0, 0); st = QVBoxLayout(); st.setSpacing(2)
+        st.addWidget(L("AI decides what to do", "body"))
+        st.addWidget(L("Makes one card per topic, and understands find, open, delete and questions. Off: everything you say becomes one card.", "mut"))
+        sh.addLayout(st, 1); sh.addWidget(s.smart, 0, Qt.AlignTop)
+        a.card(mr, L("Voice works offline, right on this computer.", "mut"), sr, pad=(18, 14, 18, 14))
         a.section("Window")
         s.glass = Switch(cfg("glass", "1") != "0"); s.glass.toggled.connect(s.set_glass)
         gr = QWidget(); gh = QHBoxLayout(gr); gh.setContentsMargins(0, 0, 0, 0)
@@ -887,7 +1031,7 @@ class Win(QMainWindow):
         b = s.bar.rec; b.setText(f"■  Stop  {sec // 60}:{sec % 60:02d}" if live else "Working…" if busy else "●  Record")
         b.setProperty("live", live); repolish(b); b.setEnabled(not busy)
     def record(s): s.go(1); s.pages[1].toggle()
-    def find(s): s.go(2); s.pages[2].search.setFocus(); s.pages[2].search.selectAll()
+    def find(s): s.go(2); s.pages[2].close_card(); s.pages[2].search.setFocus(); s.pages[2].search.selectAll()
     def go(s, i, open_id=None):
         if s.collapsed: s.collapse(False)
         s.tabs.select(i); s.st.setCurrentIndex(i)
@@ -895,12 +1039,33 @@ class Win(QMainWindow):
         if i == 1:
             if not s.pages[1].tx.isReadOnly(): s.pages[1].tx.setFocus()
             if cfg("engine", "local") == "local": s.warm_ai()
-        if i == 2: s.pages[2].refresh(s.cards, open_id)
+        if i == 2:
+            if not open_id: s.pages[2].sel = None; s.pages[2].fresh = set()
+            s.pages[2].refresh(s.cards, open_id)
         if i == 3: s.pages[3].refresh()
     def toast(s, msg):
         s.tl.setText(msg); s.tl.adjustSize(); s.tl.move((s.fr.width() - s.tl.width()) // 2, s.fr.height() - s.tl.height() - 22)
         s.tl.show(); s.tl.raise_(); QTimer.singleShot(2600, s.tl.hide)
     def add(s, c, msg="Card saved"): s.cards.insert(0, c); save_cards(s.cards); s.go(2, c["id"]); s.toast(msg)
+    def handle(s, r):
+        """Do what the broker decided."""
+        a, q, cap = r["action"], r.get("query", ""), s.pages[1]
+        if a == "cards":
+            new = r.get("cards") or []
+            for c in reversed(new): s.cards.insert(0, c)
+            save_cards(s.cards); n = len(new)
+            simple = all(c.get("simple") for c in new)
+            if n == 1: s.go(2, new[0]["id"])
+            else: s.go(2); s.pages[2].refresh(s.cards, fresh=[c["id"] for c in new])
+            s.toast("The AI couldn't answer, so I made a simple card" if simple and n == 1 else f"{n} cards saved" if n > 1 else "Card saved")
+        elif a == "search": s.go(2); s.pages[2].find(q); s.toast(f"Cards about “{q}”" if q else "All your cards")
+        elif a in ("open", "delete"):
+            c = best_match(s.cards, q)
+            if not c: cap.say(r.get("reply") and f"I couldn't find a card about “{q}”." or "I couldn't find that card."); return
+            s.go(2, c["id"])
+            if a == "delete": lib = s.pages[2]; lib.arm(lib.dl, c["id"]); s.toast("Click Delete to confirm")
+        elif a == "today": s.go(0)
+        else: cap.say(r.get("reply") or "I'm not sure what to do with that. Try saying it another way.")
     def delete(s, i): s.cards = [c for c in s.cards if c["id"] != i]; save_cards(s.cards); s.go(2); s.toast("Deleted")
 
 def load_fonts():
@@ -916,8 +1081,11 @@ def selftest(wav, out):
 
 def cardtest(out):
     """Used by the build: make a card with the built-in AI, so CI proves it works inside the .exe."""
-    t0 = time.time(); o = parse(ask_local("Photosynthesis is how plants turn sunlight, water and carbon dioxide into sugar and oxygen."), "")
-    Path(out).write_text(json.dumps({**o, "seconds": round(time.time() - t0, 1)}, ensure_ascii=False), encoding="utf-8")
+    said = "Photosynthesis is how plants turn sunlight, water and carbon dioxide into sugar and oxygen."
+    t0 = time.time(); o = parse(ask_local(said), said)
+    try: b = read_broker(ask_local(said, BROKER, BSCHEMA, 500), said)["action"]
+    except Exception as e: b = f"error: {e}"
+    Path(out).write_text(json.dumps({**o, "broker": b, "seconds": round(time.time() - t0, 1)}, ensure_ascii=False), encoding="utf-8")
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--selftest": selftest(sys.argv[2], sys.argv[3]); sys.exit(0)
