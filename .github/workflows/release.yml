@@ -75,36 +75,53 @@ jobs:
             macos)   echo "exe=dist/Echo.app/Contents/MacOS/Echo" >> "$GITHUB_OUTPUT" ;;
           esac
 
-      - name: Make a test recording with text-to-speech
-        shell: bash
+      - name: Make a test recording with text-to-speech (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
         run: |
-          case "${{ matrix.name }}" in
-            windows) powershell -Command "Add-Type -AssemblyName System.Speech; \$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); \$s.SetOutputToWaveFile('$PWD\test.wav', \$f); \$s.Speak('Photosynthesis turns sunlight into chemical energy.'); \$s.Dispose()" ;;
-            linux)   espeak-ng -s 140 -w test.wav "Photosynthesis turns sunlight into chemical energy." ;;
-            macos)   say -o test.wav --data-format=LEI16@16000 "Photosynthesis turns sunlight into chemical energy." ;;
-          esac
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $s.SetOutputToWaveFile("$PWD\test.wav", $f); $s.Speak('Photosynthesis turns sunlight into chemical energy.'); $s.Dispose()
 
-      - name: Prove voice works inside the built app
-        shell: bash
+      - name: Make a test recording with text-to-speech (macOS / Linux)
+        if: matrix.name != 'windows'
         run: |
-          if [ "${{ matrix.name }}" = windows ]; then
-            powershell -Command "Start-Process -FilePath '${{ steps.bin.outputs.exe }}' -ArgumentList '--selftest','$PWD\test.wav','$PWD\heard.txt' -Wait"
-          else
-            QT_QPA_PLATFORM=offscreen "${{ steps.bin.outputs.exe }}" --selftest "$PWD/test.wav" "$PWD/heard.txt"
-          fi
-          echo "Heard: $(cat heard.txt)"
-          grep -Eiq "photosynthesis|sunlight|energy" heard.txt
+          if [ "${{ matrix.name }}" = linux ]; then espeak-ng -s 140 -w test.wav "Photosynthesis turns sunlight into chemical energy."
+          else say -o test.wav --data-format=LEI16@16000 "Photosynthesis turns sunlight into chemical energy."; fi
 
-      - name: Prove the built-in AI makes a card and the broker routes speech
+      - name: Prove voice works inside the built app (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          Start-Process -FilePath "dist\Echo\Echo.exe" -ArgumentList '--selftest',"$PWD\test.wav","$PWD\heard.txt" -Wait
+          Get-Content heard.txt
+          if (-not (Select-String -Path heard.txt -Pattern 'photosynthesis|sunlight|energy' -Quiet)) { exit 1 }
+
+      - name: Prove voice works inside the built app (macOS / Linux)
+        if: matrix.name != 'windows'
+        timeout-minutes: 10
+        run: |
+          QT_QPA_PLATFORM=offscreen "${{ steps.bin.outputs.exe }}" --selftest "$PWD/test.wav" "$PWD/heard.txt"
+          echo "Heard: $(cat heard.txt)"; grep -Eiq "photosynthesis|sunlight|energy" heard.txt
+
+      - name: Prove the built-in AI makes a card and the broker routes speech (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        timeout-minutes: 20
+        run: Start-Process -FilePath "dist\Echo\Echo.exe" -ArgumentList '--cardtest',"$PWD\card.json" -Wait
+
+      - name: Prove the built-in AI makes a card and the broker routes speech (macOS / Linux)
+        if: matrix.name != 'windows'
+        timeout-minutes: 20
+        run: QT_QPA_PLATFORM=offscreen "${{ steps.bin.outputs.exe }}" --cardtest "$PWD/card.json"
+
+      - name: Check the card
         shell: bash
         run: |
-          if [ "${{ matrix.name }}" = windows ]; then
-            powershell -Command "Start-Process -FilePath '${{ steps.bin.outputs.exe }}' -ArgumentList '--cardtest','$PWD\card.json' -Wait"
-          else
-            QT_QPA_PLATFORM=offscreen "${{ steps.bin.outputs.exe }}" --cardtest "$PWD/card.json"
-          fi
           cat card.json
-          python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); sys.exit(0 if c['title'] and len(c['questions'])==3 and c['broker']=='cards' else 1)"
+          python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); sys.exit(0 if c.get('title') and len(c.get('questions',[]))==3 and c.get('broker')=='cards' else 1)"
 
       - name: Read version from echo.py
         id: ver

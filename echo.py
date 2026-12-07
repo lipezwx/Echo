@@ -1563,8 +1563,11 @@ def cardtest(out):
     Path(out).write_text(json.dumps({**o, "broker": b, "seconds": round(time.time() - t0, 1)}, ensure_ascii=False), encoding="utf-8")
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--selftest": selftest(sys.argv[2], sys.argv[3]); sys.exit(0)
-    if len(sys.argv) == 3 and sys.argv[1] == "--cardtest": cardtest(sys.argv[2]); sys.exit(0)
+    for flag, n, fn in (("--selftest", 4, selftest), ("--cardtest", 3, cardtest)):   # build checks: never show an error dialog
+        if len(sys.argv) == n and sys.argv[1] == flag:
+            try: fn(*sys.argv[2:]); sys.exit(0)
+            except Exception as e:
+                Path(sys.argv[-1]).write_text(f"error: {e!r}", encoding="utf-8"); sys.exit(1)
     daily = "--daily" in sys.argv
     app = QApplication(sys.argv); app.setApplicationName("Echo"); app.setQuitOnLastWindowClosed(False)
     if already_running("daily" if daily else "show"): sys.exit(0)
