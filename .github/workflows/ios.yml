@@ -56,10 +56,21 @@ jobs:
 
       - name: Build for the simulator
         run: |
-          set -o pipefail
           xcodebuild -project Echo.xcodeproj -scheme Echo -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|warning: .*(deprecated|will never|type-check|took [0-9]+ms)|BUILD" || true
+            CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 24); do
+            sleep 30; kill -0 $pid 2>/dev/null || break
+            echo "--- ${i}x30s: $(ps ax -o command | grep -o 'primary-file [^ ]*' | sed 's/.*\///' | sort -u | tr '\n' ' ')"
+          done
+          if kill -0 $pid 2>/dev/null; then
+            echo "Still compiling after 12 minutes. Busy on:"; ps ax -o etime,command | grep -E "swift-frontend|ld |actool|ibtool" | grep -v grep | cut -c1-200 | head
+            echo "Files in progress:"; ps ax -o command | grep -o 'primary-file [^ ]*' | sort -u
+            tail -40 sim.log; kill $pid; exit 1
+          fi
+          wait $pid || true
+          grep -E "error:|warning: .*(type-check|took [0-9]+ms)" sim.log | sed 's/.*ios\///' | sort -u | head -80
           grep -q "BUILD SUCCEEDED" sim.log || { grep -A4 "error:" sim.log | head -200; exit 1; }
 
       - name: Screenshots of every screen, on both phones

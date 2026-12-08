@@ -86,26 +86,7 @@ struct TalkView: View {
     /// The ghost: rings pulse with your voice while it listens, its mouth moves as you talk, a ring spins while it thinks.
     private var ghostButton: some View {
         TimelineView(.animation(paused: !speech.isRecording && !busy)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            ZStack {
-                if speech.isRecording {
-                    ForEach(0..<3) { i in
-                        let k = (t * 0.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
-                        Circle().stroke(Ink.white.opacity(0.5 * (1 - k)), lineWidth: 2).frame(width: 150 + k * 110)
-                    }
-                    Circle().fill(Ink.white.opacity(0.12)).frame(width: 160 + speech.level * 90)
-                }
-                Circle().fill(speech.isRecording ? Ink.white : Ink.surface).frame(width: 150)
-                    .overlay(Circle().stroke(speech.isRecording ? .clear : Ink.line2, lineWidth: 1.5))
-                if busy {
-                    Circle().trim(from: 0, to: 0.25).stroke(Ink.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .frame(width: 172).rotationEffect(.radians(t * 4))
-                }
-                LivingMascot(body_: speech.isRecording ? .dark : .light, boo: speech.isRecording ? min(1, speech.level * 2.2) : 0,
-                             look: speech.isRecording ? .zero : nil, seed: 2)
-                    .frame(width: 72)
-            }
-            .frame(width: 260, height: 260)
+            GhostRings(t: tl.date.timeIntervalSinceReferenceDate, level: Double(speech.level), recording: speech.isRecording, busy: busy)
         }
         .scaleEffect(held ? 1.06 : 1)
         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: held)
@@ -139,5 +120,40 @@ struct TalkView: View {
             if r.action != "answer" { typed = ""; speech.text = "" }
             reply = msg
         }
+    }
+}
+
+/// The talk button's ghost and the rings around it, at one moment in time.
+struct GhostRings: View {
+    let t: Double
+    let level: Double
+    let recording: Bool
+    let busy: Bool
+
+    private func ring(_ i: Int) -> (size: CGFloat, alpha: Double) {
+        let k: Double = (t * 0.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+        return (CGFloat(150 + k * 110), 0.5 * (1 - k))
+    }
+
+    var body: some View {
+        let glow: CGFloat = CGFloat(160 + level * 90)
+        let boo: Double = recording ? min(1, level * 2.2) : 0
+        ZStack {
+            if recording {
+                ForEach(0..<3, id: \.self) { i in
+                    Circle().stroke(Ink.white.opacity(ring(i).alpha), lineWidth: 2).frame(width: ring(i).size)
+                }
+                Circle().fill(Ink.white.opacity(0.12)).frame(width: glow)
+            }
+            Circle().fill(recording ? Ink.white : Ink.surface).frame(width: 150)
+                .overlay(Circle().stroke(recording ? Color.clear : Ink.line2, lineWidth: 1.5))
+            if busy {
+                Circle().trim(from: 0, to: 0.25).stroke(Ink.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .frame(width: 172).rotationEffect(.radians(t * 4))
+            }
+            LivingMascot(body_: recording ? .dark : .light, boo: boo, look: recording ? CGPoint.zero : nil, seed: 2)
+                .frame(width: 72)
+        }
+        .frame(width: 260, height: 260)
     }
 }
