@@ -136,12 +136,6 @@ jobs:
           generate_release_notes: true
           files: ios/echo-ios-unsigned.ipa
 
-      - name: Attach to a draft release instead
+      - name: Note if the release couldn't be updated
         if: github.event_name == 'push' && steps.pub.outcome == 'failure'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.ver.outputs.v }}
-          name: Echo ${{ steps.ver.outputs.v }}
-          generate_release_notes: true
-          files: ios/echo-ios-unsigned.ipa
-          draft: true
+        run: echo "GitHub refused to update the release; the app is in this run's echo-ios artifact." >> "$GITHUB_STEP_SUMMARY"
