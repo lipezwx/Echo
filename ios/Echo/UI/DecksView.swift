@@ -162,26 +162,31 @@ struct GhostFly: View {
     let flight: Flight
     var body: some View {
         TimelineView(.animation) { tl in
-            Canvas { ctx, size in
-                let k = min(1, tl.date.timeIntervalSince(flight.start) / Flight.duration)
-                let veil = sin(.pi * min(1, k * 1.15))
-                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Ink.panel.opacity(0.88 * veil)))
-                let fade = 1 - smooth((k - 0.55) / 0.45)
-                for (back, a) in [(0.09, 0.18), (0.045, 0.35), (0.0, 1.0)] {             // a short trail: motion blur
-                    let kk = max(0, k - back)
-                    ctx.opacity = a * fade
-                    Mascot.draw(&ctx, in: rect(kk, size), body: .light, boo: min(1, kk * 2.2))
-                }
-            }
+            Canvas { ctx, size in GhostFly.render(&ctx, size: size, k: tl.date.timeIntervalSince(flight.start) / Flight.duration, from: flight.rect) }
         }
     }
-    private func rect(_ k: Double, _ size: CGSize) -> CGRect {
-        let e = k * k * k, s0 = flight.rect
-        let c = CGPoint(x: s0.midX + (size.width / 2 - s0.midX) * min(1, k * 1.6), y: s0.midY + (size.height * 0.5 - s0.midY) * min(1, k * 1.6))
-        let w = s0.width * (1 + 16 * e)
-        return CGRect(x: c.x - w / 2, y: c.y - w * 0.55, width: w, height: w * 1.1)
+
+    static func render(_ ctx: inout GraphicsContext, size: CGSize, k raw: Double, from s0: CGRect) {
+        let k: CGFloat = CGFloat(min(1, raw))
+        let veil: CGFloat = sin(.pi * min(1, k * 1.15))
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Ink.panel.opacity(Double(0.88 * veil))))
+        let fade: CGFloat = 1 - smooth((k - 0.55) / 0.45)
+        let trail: [(CGFloat, CGFloat)] = [(0.09, 0.18), (0.045, 0.35), (0, 1)]       // a short trail: motion blur
+        for (back, a) in trail {
+            let kk: CGFloat = max(0, k - back)
+            ctx.opacity = Double(a * fade)
+            Mascot.draw(&ctx, in: rect(kk, size, s0), body: .light, boo: Double(min(1, kk * 2.2)))
+        }
     }
-    private func smooth(_ x: Double) -> Double { let t = max(0, min(1, x)); return t * t * (3 - 2 * t) }
+    private static func rect(_ k: CGFloat, _ size: CGSize, _ s0: CGRect) -> CGRect {
+        let e: CGFloat = k * k * k
+        let m: CGFloat = min(1, k * 1.6)
+        let cx: CGFloat = s0.midX + (size.width / 2 - s0.midX) * m
+        let cy: CGFloat = s0.midY + (size.height / 2 - s0.midY) * m
+        let w: CGFloat = s0.width * (1 + 16 * e)
+        return CGRect(x: cx - w / 2, y: cy - w * 0.55, width: w, height: w * 1.1)
+    }
+    private static func smooth(_ x: CGFloat) -> CGFloat { let t = max(0, min(1, x)); return t * t * (3 - 2 * t) }
 }
 
 /// One deck opened: its flashcards dealt onto the table.

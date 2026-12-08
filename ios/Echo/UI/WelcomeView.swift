@@ -137,48 +137,56 @@ final class Flyer {
     var pos = CGPoint(x: -200, y: -200)
     var vel = CGVector.zero
     var finger: CGPoint?
-    var visit: (CGPoint, Double)?                                         // a tapped spot to fly to, and until when
-    var boo = 0.0
-    var scale = 1.0
-    var last = 0.0
-    var now = 0.0
-    var puffs: [(p: CGPoint, v: CGVector, born: Double)] = []
+    var visit: CGPoint?                                                   // a tapped spot to fly to…
+    var visitUntil: Double = 0                                            // …and until when
+    var boo: CGFloat = 0
+    var scale: CGFloat = 1
+    var last: Double = 0
+    var now: Double = 0
+    var puffs: [Puff] = []
+
+    struct Puff { var p: CGPoint; var v: CGVector; var born: Double }
 
     /// A tap on the ghost says boo and puffs little ghosts; a tap anywhere else calls him over.
     func tap(_ p: CGPoint) -> Bool {
-        if hypot(p.x - pos.x, p.y - pos.y) < 80 * scale {
+        let d: CGFloat = hypot(p.x - pos.x, p.y - pos.y)
+        if d < 80 * scale {
             boo = 1
             for i in 0..<7 {
-                let a = Double(i) / 7 * 2 * .pi + Double.random(in: -0.3...0.3), s = Double.random(in: 120...220)
-                puffs.append((pos, CGVector(dx: cos(a) * s, dy: sin(a) * s - 60), now))
+                let a: CGFloat = CGFloat(i) / 7 * 2 * .pi + CGFloat.random(in: -0.3...0.3)
+                let s: CGFloat = CGFloat.random(in: 120...220)
+                puffs.append(Puff(p: pos, v: CGVector(dx: cos(a) * s, dy: sin(a) * s - 60), born: now))
             }
             return true
         }
-        visit = (p, now + 1.4)
+        visit = p; visitUntil = now + 1.4
         return false
     }
 
     func step(_ t: Double, in size: CGSize, perched: Bool, safeTop: CGFloat) {
-        let dt = min(1 / 30, max(0, t - last)); last = t; now = t
+        let dt: CGFloat = CGFloat(min(1.0 / 30.0, max(0, t - last)))
+        last = t; now = t
         if pos.x < -100 { pos = CGPoint(x: size.width * 0.5, y: size.height + 120) }   // flies in from below
-        let target: CGPoint
+        let tc: CGFloat = CGFloat(t)
+        var target: CGPoint = CGPoint(x: size.width * (0.5 + 0.3 * sin(tc * 0.55)), y: size.height * (0.24 + 0.08 * sin(tc * 1.1 + 1)))
         if perched { target = CGPoint(x: size.width / 2, y: safeTop + 64) }
         else if let f = finger { target = CGPoint(x: f.x, y: f.y - 90) }
-        else if let v = visit, v.1 > t { target = v.0 }
-        else {
-            target = CGPoint(x: size.width * (0.5 + 0.3 * sin(t * 0.55)),
-                             y: size.height * (0.24 + 0.08 * sin(t * 1.1 + 1)))
-        }
-        let k = finger == nil ? 14.0 : 48.0, c = finger == nil ? 4.6 : 10.0
+        else if let v = visit, visitUntil > t { target = v }
+        let k: CGFloat = finger == nil ? 14 : 48
+        let c: CGFloat = finger == nil ? 4.6 : 10
         vel.dx += ((target.x - pos.x) * k - vel.dx * c) * dt
         vel.dy += ((target.y - pos.y) * k - vel.dy * c) * dt
-        pos.x += vel.dx * dt; pos.y += vel.dy * dt
+        pos.x += vel.dx * dt
+        pos.y += vel.dy * dt
         boo = max(0, boo - dt * 1.4)
-        scale += ((perched ? 0.62 : 1) - scale) * min(1, dt * 6)
-        puffs = puffs.filter { t - $0.born < 1.1 }
+        let goal: CGFloat = perched ? 0.62 : 1
+        scale += (goal - scale) * min(1, dt * 6)
+        puffs.removeAll { t - $0.born > 1.1 }
         for i in puffs.indices {
-            puffs[i].p.x += puffs[i].v.dx * dt; puffs[i].p.y += puffs[i].v.dy * dt
-            puffs[i].v.dx *= 0.96; puffs[i].v.dy = puffs[i].v.dy * 0.96 - 40 * dt
+            puffs[i].p.x += puffs[i].v.dx * dt
+            puffs[i].p.y += puffs[i].v.dy * dt
+            puffs[i].v.dx *= 0.96
+            puffs[i].v.dy = puffs[i].v.dy * 0.96 - 40 * dt
         }
     }
 }
@@ -190,54 +198,67 @@ struct Sky: View {
     let perched: Bool
 
     var body: some View {
-        let top = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 47
+        let top: CGFloat = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 47
         TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { tl in
-                Canvas { ctx, size in
-                    let t = tl.date.timeIntervalSinceReferenceDate
-                    // the rising ghosts
-                    for i in 0..<9 {
-                        let s = Double(i), w = 18 + (s * 7).truncatingRemainder(dividingBy: 30)
-                        let speed = 16 + (s * 5).truncatingRemainder(dividingBy: 14)
-                        let span = size.height + 160
-                        let y = size.height + 80 - (t * speed + s * 230).truncatingRemainder(dividingBy: span)
-                        let x = size.width * ((s * 0.137 + 0.06).truncatingRemainder(dividingBy: 1)) + sin(t * 0.6 + s) * 16
-                        ctx.opacity = 0.06 + 0.03 * (s.truncatingRemainder(dividingBy: 3))
-                        Mascot.draw(&ctx, in: CGRect(x: x, y: y, width: w, height: w * 1.1), body: .flat(.white), face: Ink.bg)
-                    }
-                    ctx.opacity = 1
-                    if still {
-                        let w = perched ? 70.0 : 120.0
-                        let c = perched ? CGPoint(x: size.width / 2, y: top + 64) : CGPoint(x: size.width / 2, y: size.height * 0.26)
-                        Mascot.draw(&ctx, in: CGRect(x: c.x - w / 2, y: c.y - w * 0.55, width: w, height: w * 1.1))
-                        return
-                    }
-                    flyer.step(t, in: size, perched: perched, safeTop: top)
-                    // boo puffs
-                    for p in flyer.puffs {
-                        let age = (t - p.born) / 1.1, w = 22 * (1 - age * 0.4)
-                        ctx.opacity = max(0, 0.8 * (1 - age))
-                        Mascot.draw(&ctx, in: CGRect(x: p.p.x - w / 2, y: p.p.y - w / 2, width: w, height: w * 1.1), body: .flat(Ink.paper), face: Ink.bg, boo: 0.6)
-                    }
-                    ctx.opacity = 1
-                    // a soft shadow far below, so he reads as flying
-                    let w = 130 * flyer.scale, h = w * 1.1
-                    var shadow = ctx
-                    shadow.addFilter(.blur(radius: 14))
-                    shadow.opacity = 0.35
-                    shadow.fill(Path(ellipseIn: CGRect(x: flyer.pos.x - w * 0.35, y: flyer.pos.y + h * 0.75, width: w * 0.7, height: 16)), with: .color(.black))
-                    // the ghost, leaning into his speed and looking where he's going
-                    var g = ctx
-                    g.translateBy(x: flyer.pos.x, y: flyer.pos.y)
-                    g.rotate(by: .radians(max(-0.45, min(0.45, flyer.vel.dx / 1400))))
-                    let squash = 1 + max(-0.08, min(0.08, -flyer.vel.dy / 6000))
-                    g.scaleBy(x: 1 / squash, y: squash)
-                    let speed = hypot(flyer.vel.dx, flyer.vel.dy)
-                    let look = speed > 30 ? CGPoint(x: flyer.vel.dx / max(speed, 1), y: flyer.vel.dy / max(speed, 1)) : CGPoint(x: sin(t * 0.8) * 0.5, y: 0.1)
-                    let blinkPhase = t.truncatingRemainder(dividingBy: 3.7)
-                    Mascot.draw(&g, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), look: look,
-                                boo: max(flyer.boo, min(0.5, speed / 2400)), blink: blinkPhase < 0.14 ? sin(blinkPhase / 0.14 * .pi) : 0)
-                }
+            Canvas { ctx, size in
+                Sky.render(&ctx, size: size, t: tl.date.timeIntervalSinceReferenceDate, flyer: flyer, still: still, perched: perched, top: top)
+            }
         }
+    }
+
+    /// Everything in the sky, drawn once per frame. Kept out of the view body so the compiler checks it quickly.
+    static func render(_ ctx: inout GraphicsContext, size: CGSize, t: Double, flyer: Flyer, still: Bool, perched: Bool, top: CGFloat) {
+        let tc: CGFloat = CGFloat(t)
+        // the rising ghosts
+        for i in 0..<9 {
+            let s: CGFloat = CGFloat(i)
+            let w: CGFloat = 18 + (s * 7).truncatingRemainder(dividingBy: 30)
+            let speed: CGFloat = 16 + (s * 5).truncatingRemainder(dividingBy: 14)
+            let span: CGFloat = size.height + 160
+            let rise: CGFloat = (tc * speed + s * 230).truncatingRemainder(dividingBy: span)
+            let y: CGFloat = size.height + 80 - rise
+            let x: CGFloat = size.width * (s * 0.137 + 0.06).truncatingRemainder(dividingBy: 1) + sin(tc * 0.6 + s) * 16
+            ctx.opacity = Double(0.06 + 0.03 * s.truncatingRemainder(dividingBy: 3))
+            Mascot.draw(&ctx, in: CGRect(x: x, y: y, width: w, height: w * 1.1), body: .flat(.white), face: Ink.bg)
+        }
+        ctx.opacity = 1
+        if still {
+            let w: CGFloat = perched ? 70 : 120
+            let c: CGPoint = perched ? CGPoint(x: size.width / 2, y: top + 64) : CGPoint(x: size.width / 2, y: size.height * 0.26)
+            Mascot.draw(&ctx, in: CGRect(x: c.x - w / 2, y: c.y - w * 0.55, width: w, height: w * 1.1))
+            return
+        }
+        flyer.step(t, in: size, perched: perched, safeTop: top)
+        // boo puffs
+        for p in flyer.puffs {
+            let age: CGFloat = CGFloat((t - p.born) / 1.1)
+            let w: CGFloat = 22 * (1 - age * 0.4)
+            ctx.opacity = Double(max(0, 0.8 * (1 - age)))
+            Mascot.draw(&ctx, in: CGRect(x: p.p.x - w / 2, y: p.p.y - w / 2, width: w, height: w * 1.1), body: .flat(Ink.paper), face: Ink.bg, boo: 0.6)
+        }
+        ctx.opacity = 1
+        // a soft shadow far below, so he reads as flying
+        let w: CGFloat = 130 * flyer.scale
+        let h: CGFloat = w * 1.1
+        var shadow = ctx
+        shadow.addFilter(.blur(radius: 14))
+        shadow.opacity = 0.35
+        let ground = CGRect(x: flyer.pos.x - w * 0.35, y: flyer.pos.y + h * 0.75, width: w * 0.7, height: 16)
+        shadow.fill(Path(ellipseIn: ground), with: .color(.black))
+        // the ghost, leaning into his speed and looking where he's going
+        var g = ctx
+        g.translateBy(x: flyer.pos.x, y: flyer.pos.y)
+        let lean: CGFloat = max(-0.45, min(0.45, flyer.vel.dx / 1400))
+        g.rotate(by: .radians(Double(lean)))
+        let squash: CGFloat = 1 + max(-0.08, min(0.08, -flyer.vel.dy / 6000))
+        g.scaleBy(x: 1 / squash, y: squash)
+        let speed: CGFloat = hypot(flyer.vel.dx, flyer.vel.dy)
+        var look = CGPoint(x: sin(tc * 0.8) * 0.5, y: 0.1)
+        if speed > 30 { look = CGPoint(x: flyer.vel.dx / speed, y: flyer.vel.dy / speed) }
+        let blinkPhase: Double = t.truncatingRemainder(dividingBy: 3.7)
+        let blink: Double = blinkPhase < 0.14 ? sin(blinkPhase / 0.14 * Double.pi) : 0
+        let boo: Double = Double(max(flyer.boo, min(0.5, speed / 2400)))
+        Mascot.draw(&g, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), look: look, boo: boo, blink: blink)
     }
 }
 

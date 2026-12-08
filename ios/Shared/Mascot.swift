@@ -23,8 +23,9 @@ enum Mascot {
     static let pupil: Path = {
         let eye = Path(ellipseIn: CGRect(x: -62, y: -104, width: 124, height: 208))
         var cut = Path(); cut.move(to: CGPoint(x: 6, y: -18))
-        for a in stride(from: -82.0, through: -16.0, by: 2.0) {
-            cut.addLine(to: CGPoint(x: 6 + 170 * cos(a * .pi / 180), y: -18 + 170 * sin(a * .pi / 180)))
+        for deg in stride(from: CGFloat(-82), through: -16, by: 2) {
+            let a: CGFloat = deg * .pi / 180
+            cut.addLine(to: CGPoint(x: 6 + 170 * cos(a), y: -18 + 170 * sin(a)))
         }
         cut.closeSubpath()
         return eye.subtracting(cut)
@@ -54,19 +55,25 @@ enum Mascot {
     }
 
     /// The two pupils and the mouth, as one path in `rect`.
-    static func facePath(in rect: CGRect, look: CGPoint = .zero, boo: Double = 0, blink: Double = 0) -> Path {
+    static func facePath(in rect: CGRect, look: CGPoint = .zero, boo booD: Double = 0, blink blinkD: Double = 0) -> Path {
+        let boo: CGFloat = CGFloat(booD), blink: CGFloat = CGFloat(blinkD)
         let toRect = CGAffineTransform(scaleX: rect.width / 1000, y: rect.height / 1100)
             .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
-        let lx = max(-1, min(1, look.x)) * 34, ly = max(-1, min(1, look.y)) * 30
+        let lx: CGFloat = max(-1, min(1, look.x)) * 34
+        let ly: CGFloat = max(-1, min(1, look.y)) * 30
         var out = Path()
-        for (ex, tilt) in [(372.0, 8.0), (618.0, -4.0)] {
-            let t = CGAffineTransform(scaleX: 1 + 0.06 * boo, y: (1 + 0.12 * boo) * (1 - 0.88 * blink))
-                .concatenating(CGAffineTransform(rotationAngle: tilt * .pi / 180))
-                .concatenating(CGAffineTransform(translationX: ex + lx, y: 360 + ly))
+        let eyes: [(x: CGFloat, tilt: CGFloat)] = [(372, 8), (618, -4)]
+        for e in eyes {
+            let sx: CGFloat = 1 + 0.06 * boo
+            let sy: CGFloat = (1 + 0.12 * boo) * (1 - 0.88 * blink)
+            let t = CGAffineTransform(scaleX: sx, y: sy)
+                .concatenating(CGAffineTransform(rotationAngle: e.tilt * .pi / 180))
+                .concatenating(CGAffineTransform(translationX: e.x + lx, y: 360 + ly))
                 .concatenating(toRect)
             out.addPath(pupil.applying(t))
         }
-        let mouth = Path(ellipseIn: CGRect(x: -58 * (1 + 0.35 * boo), y: -74 * (1 + 0.55 * boo), width: 116 * (1 + 0.35 * boo), height: 148 * (1 + 0.55 * boo)))
+        let mw: CGFloat = 116 * (1 + 0.35 * boo), mh: CGFloat = 148 * (1 + 0.55 * boo)
+        let mouth = Path(ellipseIn: CGRect(x: -mw / 2, y: -mh / 2, width: mw, height: mh))
         let mt = CGAffineTransform(rotationAngle: -6 * .pi / 180)
             .concatenating(CGAffineTransform(translationX: 498 + lx * 0.4, y: 575 + ly * 0.3)).concatenating(toRect)
         out.addPath(mouth.applying(mt))

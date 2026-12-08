@@ -61,21 +61,26 @@ struct EchoBackground: View {
                     .frame(width: g.size.width * 0.9).opacity(0.05)
                     .position(x: g.size.width * 0.8, y: g.size.height * 0.86)
                 TimelineView(.animation(minimumInterval: 1 / 20, paused: reduce || !motion)) { tl in
-                    Canvas { ctx, size in
-                        let t = tl.date.timeIntervalSinceReferenceDate
-                        for i in 0..<5 {
-                            let s = Double(i), w = [26.0, 40, 22, 56, 32][i]
-                            let x = size.width * (0.12 + 0.19 * s) + sin(t * (0.21 + 0.05 * s) + s) * 18
-                            let y = size.height * (0.15 + 0.17 * s) + cos(t * (0.17 + 0.04 * s) + s * 2) * 22
-                            ctx.opacity = 0.07 + 0.02 * s.truncatingRemainder(dividingBy: 2)
-                            Mascot.draw(&ctx, in: CGRect(x: x, y: y, width: w, height: w * 1.1), body: .flat(.white), face: Ink.bg)
-                        }
-                    }
+                    Canvas { ctx, size in EchoBackground.drift(&ctx, size: size, t: tl.date.timeIntervalSinceReferenceDate) }
                 }
             }
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+
+    /// Five small ghosts drifting slowly.
+    static func drift(_ ctx: inout GraphicsContext, size: CGSize, t raw: Double) {
+        let t: CGFloat = CGFloat(raw)
+        let widths: [CGFloat] = [26, 40, 22, 56, 32]
+        for i in 0..<5 {
+            let s: CGFloat = CGFloat(i)
+            let w: CGFloat = widths[i]
+            let x: CGFloat = size.width * (0.12 + 0.19 * s) + sin(t * (0.21 + 0.05 * s) + s) * 18
+            let y: CGFloat = size.height * (0.15 + 0.17 * s) + cos(t * (0.17 + 0.04 * s) + s * 2) * 22
+            ctx.opacity = i % 2 == 0 ? 0.07 : 0.09
+            Mascot.draw(&ctx, in: CGRect(x: x, y: y, width: w, height: w * 1.1), body: .flat(.white), face: Ink.bg)
+        }
     }
 }
 
