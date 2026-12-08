@@ -16,9 +16,14 @@
 
 Echo is a small desktop app for remembering things. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
 
-It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, while little ghosts float by.
+It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, while little ghosts float by. Then you pick two things:
 
-<p align="center"><img src="assets/welcome.png" width="97%" alt="Welcome: hello, written by hand"></p>
+- **Your main language: English, Português or Español.** The whole app switches on the spot, Echo listens for that language, and the AI writes your cards in it
+- **Personal study or University.** Personal study gives friendly cards with everyday examples. University gives precise cards with the key definition or formula, exam-style questions (recall, application, why), and groups them by course, like *Calculus I* or *Organic Chemistry*
+
+Both can be changed any time in **Settings, You and Echo**.
+
+<p align="center"><img src="assets/welcome.png" width="49%" alt="Welcome: hello, written by hand"> <img src="assets/welcome-setup.png" width="49%" alt="Pick your language and what you study for"></p>
 <p align="center">
   <img src="assets/today.png" width="48%" alt="Today">
   <img src="assets/capture.png" width="48%" alt="New card">
@@ -48,6 +53,8 @@ Voice and smart cards work right away. The speech model and the AI are included 
 - **Always smart.** A built-in AI (Qwen 2.5) makes every card on your computer, no key or internet needed
 - **My cards.** All your cards as a grid of flashcards that flows to fit the window, in one section per group. Click a card to flip it, double-click or ↗ to open it, right-click to move or delete it. New cards are outlined. Search them all
 - **Grouped your way.** Pick in **Settings, Your cards**: the AI gives every card a topic (*Biology*, *Finance*…) and groups them, or you sort them into your own categories. Move a card from its right-click menu or the Category box on the open card. Your own categories always win. **Sort all my cards with AI now** groups older cards too
+- **Made for any window size.** Maximize Echo (the third window button, double-click the top bar, or F11) and text, cards and the talk button grow with it, while lines stay short enough to read
+- **Smooth, light motion.** Cards turn over when you flip them, pages glide in, messages slide up, ghosts drift by. It's all drawn from images prepared once, so it stays fast even full screen. Turn it off in **Settings, Window, Motion effects**
 - **Undo.** Deleting a card shows an **Undo** button (or press Ctrl+Z)
 
 ## Today's card, outside the app
@@ -110,6 +117,7 @@ Press **?** (or click **?** in the top bar) to see all of them in the app. On a 
 | Ctrl+Z | Undo a delete |
 | Ctrl+ +, Ctrl+ −, Ctrl+0 | Bigger, smaller or normal cards |
 | Ctrl+. | Fold or open the panel |
+| F11, Ctrl+Shift+M | Maximize or restore |
 | Ctrl+W, Ctrl+Q | Hide Echo, quit Echo |
 
 | Gesture | Action |
@@ -118,7 +126,7 @@ Press **?** (or click **?** in the top bar) to see all of them in the app. On a 
 | Two-finger swipe sideways | Next or previous tab |
 | Pinch, or Ctrl+scroll | Bigger or smaller cards in My cards |
 | Mouse back and forward buttons | Close the open card or go to the previous tab, next tab |
-| Double-click the top bar | Fold or open the panel |
+| Double-click the top bar | Maximize or restore |
 
 ## Run from source
 
