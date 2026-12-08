@@ -277,3 +277,6 @@ ES.update({"Your AI subscription": "Tu suscripción de IA", "{n}  ·  your subsc
   "Sign in with your {n} account in the window that opened, then click Connect again.": "Inicia sesión con tu cuenta de {n} en la ventana que se abrió y luego haz clic en Conectar otra vez.",
   "Sign in by running “{c}” in a terminal, then click Connect again.": "Inicia sesión ejecutando “{c}” en una terminal y luego haz clic en Conectar otra vez.",
   "Or paste an API key": "O pega una clave de API", "Use key": "Usar clave", "Get a key": "Conseguir una clave", "Get the app": "Conseguir la app"})
+
+PT.update({"All cards": "Todos os cards", "←  Decks": "←  Baralhos", "Pick a deck to see its cards": "Escolha um baralho para ver os cards"})
+ES.update({"All cards": "Todas las tarjetas", "←  Decks": "←  Mazos", "Pick a deck to see its cards": "Elige un mazo para ver sus tarjetas"})

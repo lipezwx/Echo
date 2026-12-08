@@ -5,16 +5,16 @@ Run:  pip install -r requirements.txt   &&   python echo.py
 """
 import sys, os, json, uuid, time, re, math, random, datetime, shutil, threading, urllib.request
 from pathlib import Path
-from PySide6.QtCore import (QUrl, QLineF, Qt, QThread, Signal, QSettings, QTimer, QRectF, QPointF, QElapsedTimer, QEvent, QRect, QObject, QPoint,
+from PySide6.QtCore import (QVariantAnimation, QSequentialAnimationGroup, QUrl, QLineF, Qt, QThread, Signal, QSettings, QTimer, QRectF, QPointF, QElapsedTimer, QEvent, QRect, QObject, QPoint,
     QPropertyAnimation, QEasingCurve)
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QBrush, QPixmap, QImage, QIcon, QTransform, QFontDatabase,
-                           QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication, QCursor, QDesktopServices)
+                           QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication, QCursor, QDesktopServices, QFontMetrics)
 from PySide6.QtWidgets import (QSizePolicy, QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QFrame, QScrollArea, QStackedWidget, QTextEdit, QLineEdit, QButtonGroup, QGridLayout, QMenu, QInputDialog,
     QSystemTrayIcon, QGraphicsOpacityEffect)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: near-black greys with bright text, high contrast and easy to read ----------
@@ -801,6 +801,7 @@ QScrollArea, #page {{ background:transparent; border:0; }}
 #hand {{ font-family:{HAND}; font-size:48px; color:{WHITE}; }}
 #h1 {{ font-family:{SERIF}; font-size:42px; color:{WHITE}; }}
 #h2 {{ font-family:{HAND}; font-size:48px; color:{WHITE}; }}
+#h2plain {{ font-family:{SANS}; font-size:32px; font-weight:700; color:{WHITE}; }}
 #over {{ color:{MUT}; font-size:15px; font-weight:600; }}
 #section {{ font-family:{HAND}; color:{WHITE}; font-size:40px; padding-top:8px; }}
 QPushButton#sechead {{ font-family:{SANS}; color:{WHITE}; font-size:24px; font-weight:700; background:transparent; border:0; padding:0 8px 0 0; text-align:left; }}
@@ -1122,26 +1123,123 @@ class Tile(QFrame):
         elif e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down): s.lib.step(s, e.key())
         else: super().keyPressEvent(e)
 
+def deal(widgets, dy=36, step=45, ms=320):
+    """Cards land one after another: each rises into place a moment after the one before."""
+    if not motion() or not widgets: return
+    def go():
+        grids = {w.parentWidget() for w in widgets if w.parentWidget()}
+        for g in grids:                                                    # final places first: the grid may still be re-flowing
+            if hasattr(g, "flow"): g.flow()
+            g.layout().activate()
+        for i, w in enumerate(widgets):
+            end = w.pos(); w.move(end + QPoint(0, dy))
+            seq = QSequentialAnimationGroup(w); seq.addPause(i * step); a = QPropertyAnimation(w, b"pos")
+            a.setDuration(ms); a.setEasingCurve(QEasingCurve.OutBack); a.setStartValue(end + QPoint(0, dy)); a.setEndValue(end)
+            seq.addAnimation(a)
+            if i == len(widgets) - 1:                                       # afterwards, let the layout own the places again
+                seq.finished.connect(lambda: [g.layout().invalidate() or g.layout().activate() for g in grids if g])
+            seq.start(QSequentialAnimationGroup.DeleteWhenStopped)
+    QTimer.singleShot(40, go)
+
+class DeckCard(QWidget):
+    """A category as a playing card: corner marks with how many cards it holds, its own ghost in the middle.
+    'All cards' is drawn as the back of the deck. Lifts when you point at it; click to deal its cards."""
+    PAD = 14
+    @staticmethod
+    def size():
+        w = int(Tile.W * .74); return w, int(w * 1.4)
+    def __init__(s, name, n, lib, back=False):
+        super().__init__(); s.name, s.n, s.lib, s.back = name, n, lib, back; s.lift = 0.0; s.cache = None
+        w, h = s.size(); s.setFixedSize(w + 2 * s.PAD, h + 2 * s.PAD); s.setCursor(Qt.PointingHandCursor); s.setFocusPolicy(Qt.StrongFocus)
+        s.setToolTip(tr("All cards") if back else f"{tr(name)}  ·  {count(n)}")
+        s.a = QVariantAnimation(s); s.a.setDuration(170); s.a.setEasingCurve(QEasingCurve.OutCubic); s.a.valueChanged.connect(lambda v: (setattr(s, "lift", v), s.update()))
+        rnd = random.Random(name)                                          # each category's ghost has its own pose, always the same one
+        s.pose = (rnd.choice((-1, 1)) * rnd.uniform(6, 16), rnd.uniform(-1, 1), rnd.uniform(-.8, .6), rnd.choice((0, 0, .4, .9)))
+    def hover(s, on):
+        s.a.stop(); s.a.setStartValue(s.lift); s.a.setEndValue(1.0 if on else 0.0); s.a.start()
+    def enterEvent(s, e): s.hover(True)
+    def leaveEvent(s, e): s.hover(False)
+    def focusInEvent(s, e): s.hover(True); super().focusInEvent(e)
+    def focusOutEvent(s, e): s.hover(False); super().focusOutEvent(e)
+    def mouseReleaseEvent(s, e):
+        if e.button() == Qt.LeftButton and s.rect().contains(e.position().toPoint()): s.lib.open_deck(s.name)
+    def keyPressEvent(s, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space): s.lib.open_deck(s.name)
+        elif e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down): s.lib.step(s, e.key())
+        else: super().keyPressEvent(e)
+    def face(s):
+        """The card itself, drawn once per size at full screen resolution."""
+        w, h = s.size(); dpr = s.devicePixelRatioF(); key = (w, h, dpr, s.n)
+        if s.cache and s.cache[0] == key: return s.cache[1]
+        pm = QPixmap(int(w * dpr), int(h * dpr)); pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); r = w * .07
+        shape = QPainterPath(); shape.addRoundedRect(QRectF(.5, .5, w - 1, h - 1), r, r)
+        ink, paper = QColor("#121214"), QColor("#f6f5f1")
+        if s.back:                                                          # the back of the deck: dark, a frame, a white ghost
+            g = QLinearGradient(0, 0, w, h); g.setColorAt(0, QColor("#2a2a2f")); g.setColorAt(1, QColor("#0b0b0d")); p.fillPath(shape, g)
+            p.setPen(QPen(QColor(255, 255, 255, 70), 1.2)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(QRectF(w * .06, w * .06, w * .88, h - w * .12), r * .6, r * .6)
+            p.setPen(QPen(QColor(255, 255, 255, 16), 1)); p.save(); p.setClipPath(shape)
+            for i in range(-12, 24): x = i * w * .09; p.drawLine(QPointF(x, 0), QPointF(x + h * .6, h)); p.drawLine(QPointF(x + h * .6, 0), QPointF(x, h))
+            p.restore(); fg, body = paper, None
+        else:
+            g = QLinearGradient(0, 0, 0, h); g.setColorAt(0, QColor("#ffffff")); g.setColorAt(1, paper); p.fillPath(shape, g)
+            p.setPen(QPen(QColor(0, 0, 0, 40), 1)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(QRectF(w * .06, w * .06, w * .88, h - w * .12), r * .6, r * .6)
+            fg = ink
+        # corner marks: the count, and a tiny ghost under it; the same upside down in the other corner
+        for flip in (False, True):
+            p.save()
+            if flip: p.translate(w, h); p.rotate(180)
+            f = QFont("Instrument Serif"); f.setPixelSize(int(w * .17)); p.setFont(f); p.setPen(fg)
+            p.drawText(QRectF(w * .03, w * .02, w * .2, w * .2), Qt.AlignCenter, str(s.n))
+            m = QTransform(); m.translate(w * .075, w * .215); m.scale(w * .1, w * .11)
+            p.setPen(Qt.NoPen); p.fillPath(m.map(GP), fg); p.restore()
+        # the ghost in the middle, posed its own way
+        gw = w * .5; tilt, lx, ly, boo = s.pose
+        m = QTransform(); m.translate(w / 2, h * .43); m.rotate(tilt); m.translate(-gw / 2, -gw * .55); m.scale(gw, gw * 1.1)
+        if s.back: mascot(p, m, (lx, ly), boo)
+        else:
+            dark = QLinearGradient(m.map(QPointF(.2, 0)), m.map(QPointF(.8, 1))); dark.setColorAt(0, QColor("#3a3a40")); dark.setColorAt(1, ink)
+            p.fillPath(m.map(GP), dark); p.setBrush(QColor(paper)); mascot(p, m, (lx, ly), boo, body=False)
+        f = QFont("Inter"); f.setPixelSize(max(11, int(w * .085))); f.setWeight(QFont.Bold); p.setFont(f); p.setPen(fg)
+        p.drawText(QRectF(w * .1, h * .7, w * .8, h * .1), Qt.AlignCenter, QFontMetrics(f).elidedText(tr("All cards") if s.back else tr(s.name), Qt.ElideRight, int(w * .8)))
+        f.setPixelSize(max(10, int(w * .065))); f.setWeight(QFont.Normal); p.setFont(f); p.setPen(QColor(fg.red(), fg.green(), fg.blue(), 150))
+        p.drawText(QRectF(w * .1, h * .79, w * .8, h * .07), Qt.AlignCenter, count(s.n))
+        p.end(); s.cache = (key, pm); return pm
+    def paintEvent(s, e):
+        p = QPainter(s); p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.SmoothPixmapTransform)
+        w, h = s.size(); k = s.lift; P = s.PAD
+        p.translate(P + w / 2, P + h / 2 - 8 * k); p.rotate((-1.6 if s.name[:1] < "m" else 1.6) * k); p.scale(1 + .03 * k, 1 + .03 * k)
+        p.translate(-w / 2, -h / 2)
+        for i in range(4):                                                   # soft shadow, deeper when lifted
+            sp = 2 + i * (2 + 3 * k); p.setPen(Qt.NoPen); p.setBrush(QColor(0, 0, 0, int(26 - 4 * i)))
+            p.drawRoundedRect(QRectF(-sp / 2, 4 + sp / 2 + 6 * k, w + sp, h + sp / 2), w * .08, w * .08)
+        p.drawPixmap(0, 0, s.face())
+        if s.hasFocus():
+            p.setPen(QPen(QColor(WHITE), 2.5)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(QRectF(-4, -4, w + 8, h + 8), w * .09, w * .09)
+
 class Grid(QWidget):
     """Lays its tiles out in as many columns as fit, and re-flows when the window is resized."""
-    def __init__(s, tiles=()):
-        super().__init__(); s.g = QGridLayout(s); s.g.setContentsMargins(0, 0, 0, 0); s.g.setSpacing(16); s.tiles, s.cols = list(tiles), 0
+    def __init__(s, tiles=(), item=None, gap=16, stretch=True):
+        super().__init__(); s.g = QGridLayout(s); s.g.setContentsMargins(0, 0, 0, 0); s.g.setSpacing(gap); s.tiles, s.cols = list(tiles), 0
+        s.item, s.gap, s.stretch = item, gap, stretch
+        if not stretch: s.g.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         s.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed); s.flow()
     def flow(s):
-        cols = max(1, (s.width() + 14) // (Tile.W + 16)) if s.width() > 50 else 3
+        iw, ih = s.item or (Tile.W, Tile.H)
+        cols = max(1, (s.width() + s.gap) // (iw + s.gap)) if s.width() > 50 else 3
         if cols == s.cols and s.g.count() == len(s.tiles): return
         s.cols = cols
         while s.g.count(): s.g.takeAt(0)
         for i, t in enumerate(s.tiles): s.g.addWidget(t, i // cols, i % cols)
-        for c in range(8): s.g.setColumnStretch(c, 1 if c < cols else 0)
-        rows = (len(s.tiles) + cols - 1) // cols; s.setFixedHeight(max(0, rows * Tile.H + (rows - 1) * 16))
+        for c in range(12): s.g.setColumnStretch(c, 1 if c < cols and s.stretch else 0)
+        rows = (len(s.tiles) + cols - 1) // cols; s.setFixedHeight(max(0, rows * ih + (rows - 1) * s.gap))
     def resizeEvent(s, e): s.flow(); super().resizeEvent(e)
 
 class Library(QWidget):
     """All your cards as flashcards, grouped by topic or by your own categories. Open one to see everything on it."""
-    ALL = "All"
+    EVERY = "*"                                                            # the 'All cards' deck
     def __init__(s, win):
-        super().__init__(); s.win = win; s.sel = None; s.fresh = set(); s.blobs = {}; s.cat = s.ALL
+        super().__init__(); s.win = win; s.sel = None; s.fresh = set(); s.blobs = {}; s.cat = None
         v = QVBoxLayout(s); v.setContentsMargins(32, 8, 32, 24); v.setSpacing(8)
         bar = QHBoxLayout(); bar.setSpacing(16); s.count = L("", "h2", False); bar.addWidget(s.count)
         s.hint = L("Click to flip  ·  right-click for more", "mut", False); s.setFocusPolicy(Qt.StrongFocus); bar.addWidget(s.hint, 0, Qt.AlignBottom); bar.addStretch()
@@ -1154,7 +1252,8 @@ class Library(QWidget):
         s.sort.setCurrentIndex(max(0, s.sort.findData(cfg("sort", "new")))); s.sort.setToolTip(tr("Sort"))
         s.sort.currentIndexChanged.connect(lambda _: (S.setValue("sort", s.sort.currentData()), s.refresh(s.win.cards)))
         s.fold = QPushButton(); s.fold.setObjectName("link"); s.fold.setCursor(Qt.PointingHandCursor); s.fold.clicked.connect(s.fold_all)
-        s.back.setToolTip(tr("Esc")); bar.addWidget(s.back); bar.addWidget(s.fold); bar.addWidget(s.sort); bar.addWidget(s.search); v.addLayout(bar)
+        s.up = QPushButton(tr("←  Decks")); s.up.setObjectName("link"); s.up.setCursor(Qt.PointingHandCursor); s.up.clicked.connect(s.decks); s.up.setToolTip(tr("Esc"))
+        s.back.setToolTip(tr("Esc")); bar.insertWidget(0, s.up); bar.addWidget(s.back); bar.addWidget(s.fold); bar.addWidget(s.sort); bar.addWidget(s.search); v.addLayout(bar)
         try: s.folded = set(json.loads(cfg("folded", "[]")))
         except Exception: s.folded = set()
         s.chipbox = QScrollArea(); s.chipbox.setFrameShape(QFrame.NoFrame); s.chipbox.setWidgetResizable(True); s.chipbox.setFixedHeight(48)
@@ -1163,39 +1262,54 @@ class Library(QWidget):
         s.chips.setContentsMargins(0, 0, 0, 0); s.chips.setSpacing(8); s.chipbox.setWidget(cw); v.addWidget(s.chipbox)
         s.pages = QStackedWidget(); s.gridcol = Col(); s.gridcol.v.setSpacing(16); s.detail = Col()
         s.pages.addWidget(s.gridcol); s.pages.addWidget(s.detail); v.addWidget(s.pages, 1)
-        QShortcut(QKeySequence(Qt.Key_Escape), s, lambda: s.close_card() if s.sel else s.search.clear())
+        QShortcut(QKeySequence(Qt.Key_Escape), s, lambda: s.close_card() if s.sel else s.search.clear() if s.search.text() else s.decks())
     def blob(s, c):
         if c["id"] not in s.blobs: s.blobs[c["id"]] = json.dumps(c, ensure_ascii=False).lower()
         return s.blobs[c["id"]]
     def chip(s, name, n):
-        b = QPushButton(f"{tr(name)}  {n}"); b.setObjectName("chip"); b.setCheckable(True); b.setChecked(name == s.cat); b.setCursor(Qt.PointingHandCursor)
+        b = QPushButton(f"{tr('All') if name == s.EVERY else tr(name)}  {n}"); b.setObjectName("chip"); b.setCheckable(True); b.setChecked(name == s.cat); b.setCursor(Qt.PointingHandCursor)
         b.clicked.connect(lambda _=False: s.pick_cat(name)); s.chips.addWidget(b)
     def pick_cat(s, name): s.cat = name; s.refresh(s.win.cards)
     def refresh(s, cards, open_id=None, fresh=()):
-        if fresh: s.fresh = set(fresh)
+        """Three views: the deck (one playing card per category), one category's flashcards, or all of them."""
+        if fresh:
+            s.fresh = set(fresh); gs_new = {group_of(c) for c in cards if c["id"] in s.fresh}
+            s.cat = gs_new.pop() if len(gs_new) == 1 else s.EVERY             # open where the new cards went
         if open_id: s.sel = open_id
         if s.sel not in {c["id"] for c in cards}: s.sel = None
         gs = groups(cards); names = [g for g, _ in gs]
-        if s.cat != s.ALL and s.cat not in names: s.cat = s.ALL
-        n = len(cards); s.count.setText(count(n) if cards else tr("My cards"))
+        if s.cat not in (None, s.EVERY) and s.cat not in names: s.cat = None
+        q = s.search.text().strip().lower(); deck = s.cat is None and not q and bool(cards); inside = s.cat is not None and not s.sel
+        n = len(cards)
+        s.count.setText(tr("My cards") if deck or not cards else count(n) if q else tr("All cards") if s.cat == s.EVERY else tr(s.cat))
+        s.count.setObjectName("h2" if deck or not cards else "h2plain"); repolish(s.count)
+        s.hint.setText(tr("Pick a deck to see its cards") if deck else tr("Click to flip  ·  right-click for more"))
         s.search.setVisible(bool(cards) and not s.sel); s.back.setVisible(bool(s.sel)); s.hint.setVisible(bool(cards) and not s.sel)
-        s.chipbox.setVisible(bool(cards) and not s.sel); s.sort.setVisible(bool(cards) and not s.sel)
+        s.up.setVisible(inside); s.chipbox.setVisible(inside and bool(cards)); s.sort.setVisible(bool(cards) and not s.sel and not deck)
+        view = (s.cat, bool(q), bool(s.sel)); dealt = view != getattr(s, "view", None); s.view = view
         if s.sel:
             s.detail.clear(); s.show_card(next(c for c in cards if c["id"] == s.sel)); s.pages.setCurrentIndex(1); return
-        wipe(s.chips); s.chip(s.ALL, n)
+        wipe(s.chips); s.chip(s.EVERY, n)
         for g, k in gs: s.chip(g, k)
         s.chips.addStretch()
-        s.pages.setCurrentIndex(0); s.gridcol.clear()
-        q = s.search.text().strip().lower()
-        shown = [c for c in cards if (not q or q in s.blob(c)) and (s.cat == s.ALL or group_of(c) == s.cat)]
+        s.pages.setCurrentIndex(0); s.gridcol.clear(); s.flat = []; s.fold.setVisible(False)
+        if not cards:
+            s.gridcol.v.addWidget(L("Nothing here yet. Talk to Echo in New card and your flashcards show up here.", "mut"))
+            b = QPushButton(tr("Make a card")); b.setObjectName("pri"); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda: s.win.go(1))
+            s.gridcol.v.addWidget(b, 0, Qt.AlignLeft); s.gridcol.v.addWidget(Art()); return
+        if deck:                                                           # the deck: All cards first, then one card per category
+            s.flat = [DeckCard(s.EVERY, n, s, back=True)] + [DeckCard(g, k, s) for g, k in gs]
+            w, h = DeckCard.size(); s.gridcol.v.addWidget(Grid(s.flat, item=(w + 2 * DeckCard.PAD, h + 2 * DeckCard.PAD), gap=8, stretch=False))
+            if dealt: deal(s.flat)
+            return
+        shown = [c for c in cards if (not q or q in s.blob(c)) and (s.cat in (None, s.EVERY) or group_of(c) == s.cat)]
         how = s.sort.currentData()
         shown.sort(key={"new": lambda c: -c.get("created", 0), "old": lambda c: c.get("created", 0), "az": lambda c: c["title"].lower(),
                         "seen": lambda c: (c.get("seen", 0), -c.get("created", 0))}[how])
-        s.flat = []
         def tile(c): x = Tile(c, s, c["id"] in s.fresh); s.flat.append(x); return x
-        sectioned = s.cat == s.ALL and not q and len(gs) > 1
-        s.fold.setVisible(sectioned and not s.sel); s.fold.setText(tr("Open all" if s.folded >= set(names) else "Fold all"))
-        if sectioned:                                                      # one section per group; click its name to fold it
+        sectioned = s.cat == s.EVERY and not q and len(gs) > 1
+        s.fold.setVisible(sectioned); s.fold.setText(tr("Open all" if s.folded >= set(names) else "Fold all"))
+        if sectioned:                                                      # all cards: one section per group; click its name to fold it
             for g, k in gs:
                 hb = QPushButton(("▸  " if g in s.folded else "▾  ") + tr(g)); hb.setObjectName("sechead"); hb.setCursor(Qt.PointingHandCursor)
                 hb.clicked.connect(lambda _=False, g=g: s.toggle_fold(g)); hb.setFocusPolicy(Qt.NoFocus)
@@ -1203,11 +1317,12 @@ class Library(QWidget):
                 s.gridcol.v.addLayout(hd)
                 if g not in s.folded: s.gridcol.v.addWidget(Grid(tile(c) for c in shown if group_of(c) == g))
         elif shown: s.gridcol.v.addWidget(Grid(tile(c) for c in shown))
-        if not cards:
-            s.gridcol.v.addWidget(L("Nothing here yet. Talk to Echo in New card and your flashcards show up here.", "mut"))
-            b = QPushButton(tr("Make a card")); b.setObjectName("pri"); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda: s.win.go(1))
-            s.gridcol.v.addWidget(b, 0, Qt.AlignLeft); s.gridcol.v.addWidget(Art())
-        elif not shown: s.gridcol.v.addWidget(L("Nothing found. Try another word.", "mut"))
+        else: s.gridcol.v.addWidget(L("Nothing found. Try another word.", "mut"))
+        if dealt: deal(s.flat[:30])
+    def open_deck(s, name):
+        s.cat = name; s.sel = None; s.refresh(s.win.cards)
+        if s.flat: s.flat[0].setFocus()
+    def decks(s): s.cat = None; s.sel = None; s.search.clear(); s.refresh(s.win.cards)
     def toggle_fold(s, g):
         s.folded ^= {g}; S.setValue("folded", json.dumps(sorted(s.folded))); s.refresh(s.win.cards)
     def fold_all(s):
@@ -1225,7 +1340,7 @@ class Library(QWidget):
         else: super().keyPressEvent(e)
     def open(s, i): s.sel = i; s.win.seen(i); s.refresh(s.win.cards)
     def close_card(s): s.sel = None; s.refresh(s.win.cards)
-    def find(s, q): s.sel = None; s.cat = s.ALL; s.search.setText(q); s.refresh(s.win.cards)
+    def find(s, q): s.sel = None; s.cat = None; s.search.setText(q); s.refresh(s.win.cards)
     def menu(s, c, at):
         """Right-click on a card: open, move to a category, delete."""
         m = QMenu(s); m.addAction(tr("Open"), lambda: s.open(c["id"]))
@@ -2123,7 +2238,7 @@ class Win(QMainWindow):
             else: cap.setFocus()
             if cfg("engine", "local") == "local": s.warm_ai()
         if i == 2:
-            if not open_id: s.pages[2].sel = None; s.pages[2].fresh = set()
+            if not open_id: s.pages[2].sel = None; s.pages[2].fresh = set(); s.pages[2].cat = None
             s.pages[2].refresh(s.cards, open_id)
         if i == 3: s.pages[3].refresh()
         if slide and i != was and motion() and s.isVisible():                # the new page glides in from the side it's on
