@@ -49,11 +49,6 @@ jobs:
           print(f"BIG_NAME={big['name']}"); print(f"SMALL_NAME={small['name']}")
           E
 
-      - name: Start both simulators while the app builds
-        run: |
-          xcrun simctl boot "$SMALL" || true
-          xcrun simctl boot "$BIG" || true
-
       - name: Build for the simulator
         run: |
           xcodebuild -project Echo.xcodeproj -scheme Echo -configuration Debug \
@@ -80,6 +75,7 @@ jobs:
           ID=io.github.lipezwx.echo
           for pair in "small:$SMALL" "big:$BIG"; do
             name=${pair%%:*}; U=${pair#*:}
+            xcrun simctl boot "$U" || true
             xcrun simctl bootstatus "$U" -b >/dev/null
             xcrun simctl status_bar "$U" override --time 9:41 --batteryState charged --batteryLevel 100 || true
             xcrun simctl install "$U" "$APP"
@@ -94,6 +90,11 @@ jobs:
             xcrun simctl shutdown "$U" || true
           done
           ls -la shots
+          # small JPEG copies printed into the log, so the screens can be checked without downloading anything
+          for f in shots/*.png; do
+            sips -s format jpeg -s formatOptions 55 -Z 640 "$f" --out /tmp/s.jpg >/dev/null
+            base64 -i /tmp/s.jpg | tr -d '\n' | fold -w 16000 | sed "s/^/SHOT $(basename "$f" .png) /"; echo
+          done
 
       - name: Build for iPhone (unsigned)
         run: |
