@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QSizePolicy, QApplication, QMainWindow, QWidget, 
     QSystemTrayIcon, QGraphicsOpacityEffect)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: near-black greys with bright text, high contrast and easy to read ----------
@@ -90,7 +90,7 @@ def level(raw, fmt):
     return 0.0 if a is None or not len(a) else float(min(1.0, np.sqrt(np.mean(a * a)) * 8))
 
 # ---------- smart cards: a built-in AI on this computer, or a bigger one on NVIDIA ----------
-LOCAL_MODEL = ("Qwen 2.5", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf")
+LOCAL_MODEL = ("Qwen3 1.7B", "unsloth/Qwen3-1.7B-GGUF", "Qwen3-1.7B-Q4_K_M.gguf")       # newer and smarter than Qwen 2.5, same size
 NV_MODELS = [("DeepSeek V3.1", "deepseek-ai/deepseek-v3.1"), ("Qwen3 Next 80B", "qwen/qwen3-next-80b-a3b-instruct"),
              ("Llama 3.3 70B", "meta/llama-3.3-70b-instruct")]
 NV_DEFAULT, NV_BASE = NV_MODELS[0][1], "https://integrate.api.nvidia.com/v1"
@@ -228,6 +228,10 @@ def local_llm():
             cores = os.cpu_count() or 4
             kw = dict(model_path=str(local_file() or fetch_local()), n_ctx=3072, n_batch=512, verbose=False, use_mmap=True,
                       n_threads=max(2, min(12, cores // 2 if cores > 4 else cores)), n_threads_batch=max(2, min(16, cores)))
+            try:                                                           # guesses ahead from text it has seen; every guess is checked,
+                from llama_cpp.llama_speculative import LlamaPromptLookupDecoding   # so the answer is exactly the same, only sooner
+                kw["draft_model"] = LlamaPromptLookupDecoding(num_pred_tokens=8)
+            except Exception as e: log(f"no prompt lookup: {e}")
             try: _local = Llama(flash_attn=True, **kw)                        # faster where the CPU build supports it
             except Exception: _local = Llama(**kw)
             try:
@@ -237,11 +241,21 @@ def local_llm():
     return _local
 
 def ask_local(text, sys_=SYS, schema=SCHEMA, tokens=560):
-    m = local_llm()
+    m = local_llm(); user = text + ("\n/no_think" if "qwen3" in LOCAL_MODEL[2].lower() else "")   # Qwen3: answer directly, no long thinking
+    msgs = [{"role": "system", "content": sys_}, {"role": "user", "content": user}]
     with _llock:                                                          # one request at a time on the same model
-        r = m.create_chat_completion(messages=[{"role": "system", "content": sys_}, {"role": "user", "content": text}],
-                                     response_format={"type": "json_object", "schema": schema}, temperature=.2, max_tokens=tokens)
+        try: r = m.create_chat_completion(messages=msgs, response_format={"type": "json_object", "schema": schema}, temperature=.2, top_p=.9, max_tokens=tokens)
+        except Exception as e:
+            if getattr(m, "draft_model", None) is None: raise
+            log(f"prompt lookup off: {e}"); m.draft_model = None           # if guessing ahead ever trips up, carry on without it
+            r = m.create_chat_completion(messages=msgs, response_format={"type": "json_object", "schema": schema}, temperature=.2, top_p=.9, max_tokens=tokens)
     return r["choices"][0]["message"]["content"]
+
+def prime_local():
+    """Load the built-in AI and read its long instructions once, so the first real card is as quick as the rest."""
+    m = local_llm()
+    with _llock: m.create_chat_completion(messages=[{"role": "system", "content": cards_sys()}, {"role": "user", "content": "ok"}], max_tokens=1)
+    return True
 
 def ask_nvidia(text, sys_=SYS, schema=None, tokens=900):
     body = json.dumps({"model": cfg("llm", NV_DEFAULT), "temperature": .3, "max_tokens": tokens,
@@ -418,12 +432,16 @@ def engine_name(key):
         return CLOUD[key][0] + (f" · {cfg(f'{key}_model')}" if cfg(f"{key}_via") == "key" else f" · {tr('your subscription')}")
     return {"local": f"{LOCAL_MODEL[0]} (built-in)", "nvidia": "NVIDIA"}.get(key) or f"{AGENT_APPS[key][0]} · {agent_model(key)}"
 
+def cards_sys():
+    """The instructions for making cards (one per topic), in your language and study mode."""
+    return tune(SYS.replace("make one flashcard that teaches it well", "make a flashcard that teaches it well. If they talk about "
+                            "several clearly different topics, make one card per topic, at most 5")
+                .replace("Reply ONLY with JSON:\n{", 'Reply ONLY with JSON: {"cards": [ one or more of {').rstrip("}") + "}]}")
+
 MULTI = {"type": "object", "required": ["cards"], "properties": {"cards": {"type": "array", "minItems": 1, "maxItems": 5, "items": SCHEMA}}}
 def make_cards(text):
     """One AI call that may return several cards: one per topic the user talked about. Never fails."""
-    sys_ = tune(SYS.replace("make one flashcard that teaches it well", "make a flashcard that teaches it well. If they talk about "
-                            "several clearly different topics, make one card per topic, at most 5")
-                .replace("Reply ONLY with JSON:\n{", 'Reply ONLY with JSON: {"cards": [ one or more of {').rstrip("}") + "}]}")
+    sys_ = cards_sys()
     for name, ask in engines():
         try:
             t0 = time.time(); raw = re.sub(r"<think>.*?</think>", "", ask(text, sys_, MULTI, 520 * 2), flags=re.S)
@@ -1149,12 +1167,21 @@ class DeckCard(QWidget):
     def size():
         w = int(Tile.W * .74); return w, int(w * 1.4)
     def __init__(s, name, n, lib, back=False):
-        super().__init__(); s.name, s.n, s.lib, s.back = name, n, lib, back; s.lift = 0.0; s.cache = None
+        super().__init__(); s.name, s.n, s.lib, s.back = name, n, lib, back; s.lift = 0.0; s.cache = None; s.flying = False
+        s.t0 = random.uniform(0, 10); s.blink = 0.0; s.setMouseTracking(True)
+        s.tm = QTimer(s); s.tm.timeout.connect(s.tick); s.tm.start(33)
         w, h = s.size(); s.setFixedSize(w + 2 * s.PAD, h + 2 * s.PAD); s.setCursor(Qt.PointingHandCursor); s.setFocusPolicy(Qt.StrongFocus)
         s.setToolTip(tr("All cards") if back else f"{tr(name)}  ·  {count(n)}")
         s.a = QVariantAnimation(s); s.a.setDuration(170); s.a.setEasingCurve(QEasingCurve.OutCubic); s.a.valueChanged.connect(lambda v: (setattr(s, "lift", v), s.update()))
         rnd = random.Random(name)                                          # each category's ghost has its own pose, always the same one
         s.pose = (rnd.choice((-1, 1)) * rnd.uniform(6, 16), rnd.uniform(-1, 1), rnd.uniform(-.8, .6), rnd.choice((0, 0, .4, .9)))
+    def tick(s):
+        if not motion() or not s.isVisible() or not s.window().isActiveWindow() and s.lift == 0: return
+        if s.blink <= 0 and random.random() < .006: s.blink = 1.0         # now and then, a blink
+        s.blink = max(0.0, s.blink - .2); s.update()
+    def ghost_box(s):
+        """Where the ghost sits on the card, in widget coordinates (for the fly-out)."""
+        w, h = s.size(); gw = w * .5; return QRectF(s.PAD + w / 2 - gw / 2, s.PAD + h * .43 - gw * .55 - 8 * s.lift, gw, gw * 1.1)
     def hover(s, on):
         s.a.stop(); s.a.setStartValue(s.lift); s.a.setEndValue(1.0 if on else 0.0); s.a.start()
     def enterEvent(s, e): s.hover(True)
@@ -1162,9 +1189,9 @@ class DeckCard(QWidget):
     def focusInEvent(s, e): s.hover(True); super().focusInEvent(e)
     def focusOutEvent(s, e): s.hover(False); super().focusOutEvent(e)
     def mouseReleaseEvent(s, e):
-        if e.button() == Qt.LeftButton and s.rect().contains(e.position().toPoint()): s.lib.open_deck(s.name)
+        if e.button() == Qt.LeftButton and s.rect().contains(e.position().toPoint()): s.lib.fly_open(s)
     def keyPressEvent(s, e):
-        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space): s.lib.open_deck(s.name)
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space): s.lib.fly_open(s)
         elif e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down): s.lib.step(s, e.key())
         else: super().keyPressEvent(e)
     def face(s):
@@ -1193,13 +1220,6 @@ class DeckCard(QWidget):
             p.drawText(QRectF(w * .03, w * .02, w * .2, w * .2), Qt.AlignCenter, str(s.n))
             m = QTransform(); m.translate(w * .075, w * .215); m.scale(w * .1, w * .11)
             p.setPen(Qt.NoPen); p.fillPath(m.map(GP), fg); p.restore()
-        # the ghost in the middle, posed its own way
-        gw = w * .5; tilt, lx, ly, boo = s.pose
-        m = QTransform(); m.translate(w / 2, h * .43); m.rotate(tilt); m.translate(-gw / 2, -gw * .55); m.scale(gw, gw * 1.1)
-        if s.back: mascot(p, m, (lx, ly), boo)
-        else:
-            dark = QLinearGradient(m.map(QPointF(.2, 0)), m.map(QPointF(.8, 1))); dark.setColorAt(0, QColor("#3a3a40")); dark.setColorAt(1, ink)
-            p.fillPath(m.map(GP), dark); p.setBrush(QColor(paper)); mascot(p, m, (lx, ly), boo, body=False)
         f = QFont("Inter"); f.setPixelSize(max(11, int(w * .085))); f.setWeight(QFont.Bold); p.setFont(f); p.setPen(fg)
         p.drawText(QRectF(w * .1, h * .7, w * .8, h * .1), Qt.AlignCenter, QFontMetrics(f).elidedText(tr("All cards") if s.back else tr(s.name), Qt.ElideRight, int(w * .8)))
         f.setPixelSize(max(10, int(w * .065))); f.setWeight(QFont.Normal); p.setFont(f); p.setPen(QColor(fg.red(), fg.green(), fg.blue(), 150))
@@ -1214,8 +1234,53 @@ class DeckCard(QWidget):
             sp = 2 + i * (2 + 3 * k); p.setPen(Qt.NoPen); p.setBrush(QColor(0, 0, 0, int(26 - 4 * i)))
             p.drawRoundedRect(QRectF(-sp / 2, 4 + sp / 2 + 6 * k, w + sp, h + sp / 2), w * .08, w * .08)
         p.drawPixmap(0, 0, s.face())
+        if not s.flying: s.draw_ghost(p, w, h)
         if s.hasFocus():
             p.setPen(QPen(QColor(WHITE), 2.5)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(QRectF(-4, -4, w + 8, h + 8), w * .09, w * .09)
+
+def _deck_ghost(s, p, w, h):
+    """The card's ghost, alive: it bobs, its eyes follow your pointer, it blinks, and says boo when you point at its card."""
+    gw = w * .5; tilt, lx, ly, boo = s.pose; e = time.monotonic() + s.t0
+    bob = math.sin(e * 1.6) * gw * .025 if motion() else 0
+    c = s.mapFromGlobal(QCursor.pos()); d = QPointF(c) - QPointF(s.PAD + w / 2, s.PAD + h * .4); n = max(1.0, QLineF(QPointF(), d).length())
+    look = (d.x() / n * min(1, n / 160), d.y() / n * min(1, n / 160)) if s.lift > .05 or s.hasFocus() else (lx, ly)
+    m = QTransform(); m.translate(w / 2, h * .43 + bob); m.rotate(tilt * (1 - .6 * s.lift)); m.translate(-gw / 2, -gw * .55); m.scale(gw, gw * 1.1)
+    m2 = QTransform(m); m2.translate(0, .36 * (1 - (1 - s.blink * .85))); m2.scale(1, 1 - s.blink * .85)   # squash the eyes shut for a blink
+    say = max(boo, .9 * s.lift)
+    if s.back: mascot(p, m, look, say)
+    else:
+        dark = QLinearGradient(m.map(QPointF(.2, 0)), m.map(QPointF(.8, 1))); dark.setColorAt(0, QColor("#3a3a40")); dark.setColorAt(1, QColor("#121214"))
+        p.fillPath(m.map(GP), dark); p.setBrush(QColor("#f6f5f1")); mascot(p, m if s.blink == 0 else m2, look, say, body=False)
+DeckCard.draw_ghost = _deck_ghost
+
+class GhostZoom(QWidget):
+    """Opening a deck: its ghost leaves the card and flies toward you, growing until it fills the view,
+    the room dims, the cards change underneath, and it passes by. Drawn on top of everything, ~0.75 s."""
+    MS = .78
+    def __init__(s, win, box, white, pose, mid):
+        super().__init__(win.fr); s.box, s.white, s.pose, s.mid, s.t0, s.done_mid = box, white, pose, mid, time.monotonic(), False
+        s.setAttribute(Qt.WA_TransparentForMouseEvents); s.setGeometry(win.fr.rect()); s.show(); s.raise_()
+        s.tm = QTimer(s); s.tm.timeout.connect(s.step); s.tm.start(12)
+    def step(s):
+        k = (time.monotonic() - s.t0) / s.MS
+        if k >= .42 and not s.done_mid: s.done_mid = True; s.mid(); s.raise_()
+        if k >= 1: s.tm.stop(); s.hide(); s.deleteLater(); return
+        s.update()
+    def at(s, k):
+        """Where the ghost is at moment k: it speeds up as it comes closer (ease in), turning to face you."""
+        W, H = s.width(), s.height(); e = k * k * k; c0 = s.box.center(); c1 = QPointF(W / 2, H * .55)
+        c = c0 + (c1 - c0) * min(1.0, k * 1.6); size = s.box.width() * (1 + 16 * e)
+        t = QTransform(); t.translate(c.x(), c.y()); t.rotate(s.pose[0] * (1 - min(1, k * 2))); t.translate(-size / 2, -size * .55); t.scale(size, size * 1.1)
+        return t
+    def paintEvent(s, ev):
+        k = min(1.0, (time.monotonic() - s.t0) / s.MS); p = QPainter(s); p.setRenderHint(QPainter.Antialiasing)
+        veil = math.sin(math.pi * min(1, k * 1.15)); p.fillRect(s.rect(), QColor(*PANEL, int(215 * veil)))
+        fade = 1 - ease((k - .55) / .45)
+        for back, a in ((.09, .18), (.045, .35), (0, 1)):                  # a short trail behind it: motion blur
+            kk = max(0.0, k - back); p.setOpacity(a * fade)
+            mascot(p, s.at(kk), (0, 0), min(1.0, kk * 2.2))
+        p.setOpacity(fade * .5 * veil); glow = QRadialGradient(s.at(k).map(QPointF(.5, .45)), s.width() * .6)
+        glow.setColorAt(0, QColor(255, 255, 255, 40)); glow.setColorAt(1, QColor(255, 255, 255, 0)); p.fillRect(s.rect(), glow)
 
 class Grid(QWidget):
     """Lays its tiles out in as many columns as fit, and re-flows when the window is resized."""
@@ -1300,7 +1365,7 @@ class Library(QWidget):
         if deck:                                                           # the deck: All cards first, then one card per category
             s.flat = [DeckCard(s.EVERY, n, s, back=True)] + [DeckCard(g, k, s) for g, k in gs]
             w, h = DeckCard.size(); s.gridcol.v.addWidget(Grid(s.flat, item=(w + 2 * DeckCard.PAD, h + 2 * DeckCard.PAD), gap=8, stretch=False))
-            if dealt: deal(s.flat)
+            if dealt: deal(s.flat, dy=-40)
             return
         shown = [c for c in cards if (not q or q in s.blob(c)) and (s.cat in (None, s.EVERY) or group_of(c) == s.cat)]
         how = s.sort.currentData()
@@ -1322,7 +1387,15 @@ class Library(QWidget):
     def open_deck(s, name):
         s.cat = name; s.sel = None; s.refresh(s.win.cards)
         if s.flat: s.flat[0].setFocus()
-    def decks(s): s.cat = None; s.sel = None; s.search.clear(); s.refresh(s.win.cards)
+    def fly_open(s, card):
+        """Its ghost flies toward you, and the deck opens while it passes."""
+        if not motion() or getattr(s, "_zoom", None) is not None: s.open_deck(card.name); return
+        box = card.ghost_box(); tl = card.mapTo(s.win.fr, box.topLeft().toPoint()); box.moveTopLeft(QPointF(tl))
+        card.flying = True; card.update()
+        def mid(): s._zoom = None; s.open_deck(card.name)
+        s._zoom = GhostZoom(s.win, box, card.back, card.pose, mid)
+    def decks(s):
+        s.cat = None; s.sel = None; s.search.clear(); s.refresh(s.win.cards)
     def toggle_fold(s, g):
         s.folded ^= {g}; S.setValue("folded", json.dumps(sorted(s.folded))); s.refresh(s.win.cards)
     def fold_all(s):
@@ -2033,6 +2106,7 @@ class Win(QMainWindow):
         Tile.zoom(int(cfg("tile", "1"))); s.gest = Gestures(s); QApplication.instance().installEventFilter(s.gest); s.over = None
         s.go(0)
         QTimer.singleShot(1500, lambda: setattr(s, "_warm", Job(whisper)) or s._warm.start())   # load voice model in the background
+        QTimer.singleShot(6000, lambda: s.warm_ai() if cfg("engine", "auto") in ("auto", "local") else None)   # and the built-in AI
     def build(s):
         """Make the toolbar and the four pages. Run again to switch language or study mode on the spot."""
         at = s.st.currentIndex() if s.st else 0
@@ -2196,7 +2270,7 @@ class Win(QMainWindow):
     def warm_ai(s):
         """Load the built-in AI in the background the first time it might be needed, so the first card is quick."""
         if s.ai_warm or not local_file(): return                         # from source, the first card downloads it instead
-        s.ai_warm = True; j = Job(local_llm); j.fail.connect(lambda e: setattr(s, "ai_warm", False)); j.start()
+        s.ai_warm = True; s._ai = Job(prime_local); s._ai.fail.connect(lambda e: setattr(s, "ai_warm", False)); s._ai.start()
     def rec_ui(s, live=False, sec=0, busy=False):
         b = s.bar.rec; b.setText(f"■  {tr('Stop')}  {sec // 60}:{sec % 60:02d}" if live else tr("Thinking…") if busy else tr("●  Record"))
         b.setProperty("live", live); repolish(b); b.setEnabled(not busy)

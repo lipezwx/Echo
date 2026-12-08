@@ -10,7 +10,7 @@
 [![macOS](https://img.shields.io/badge/macOS-.dmg-f5f5f5?style=for-the-badge&logo=apple&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-macos.dmg)
 [![Linux](https://img.shields.io/badge/Linux-.run-f5f5f5?style=for-the-badge&logo=linux&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-linux.run)
 
-![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![NVIDIA NIM](https://img.shields.io/badge/NVIDIA%20NIM-76B900?style=flat-square&logo=nvidia&logoColor=white) ![Whisper](https://img.shields.io/badge/Whisper-offline%20voice-0a0a0a?style=flat-square) ![Qwen](https://img.shields.io/badge/Qwen%202.5-offline%20AI-0a0a0a?style=flat-square)
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![NVIDIA NIM](https://img.shields.io/badge/NVIDIA%20NIM-76B900?style=flat-square&logo=nvidia&logoColor=white) ![Whisper](https://img.shields.io/badge/Whisper-offline%20voice-0a0a0a?style=flat-square) ![Qwen](https://img.shields.io/badge/Qwen3%201.7B-offline%20AI-0a0a0a?style=flat-square)
 
 </div>
 
@@ -50,8 +50,8 @@ Voice and smart cards work right away. The speech model and the AI are included 
 - **Talk or type.** Speech is turned into text offline with Whisper, in English, Portuguese, Spanish and more, with a live sound meter while you talk
 - **Smart flashcards.** The AI finds the main topic and makes it the card's title, like *Photosynthesis* or *Compound interest*. Every card has a question, a short answer, why it's true, and three questions that go from remembering to using it. If you get a fact wrong, the card has the right one
 - **One card a day.** Today's card stays the same all day, and you can ask for another
-- **Always smart.** A built-in AI (Qwen 2.5) makes every card on your computer, no key or internet needed
-- **My cards, as a deck.** Each category is a playing card with its own ghost, the number of cards in its corners, and *All cards* drawn as the back of the deck. Point at one and it lifts; click it and its flashcards are dealt onto the table. Inside, click a card to flip it, double-click or ↗ to open it, right-click to move or delete it, and switch categories with the chips. **← Decks** or Esc goes back. Search finds cards across every deck
+- **Always smart.** A built-in AI (Qwen3 1.7B) makes every card on your computer, no key or internet needed
+- **My cards, as a deck.** Each category is a playing card with its own ghost, the number of cards in its corners, and *All cards* drawn as the back of the deck. Each card's ghost is alive: it bobs, blinks, watches your pointer and says boo when you point at its card, which lifts. Click it and the ghost flies out of the card toward you, the room dims as it passes, and that deck's flashcards are dealt onto the table. Inside, click a card to flip it, double-click or ↗ to open it, right-click to move or delete it, and switch categories with the chips. **← Decks** or Esc goes back. Search finds cards across every deck
 - **Grouped your way.** Pick in **Settings, Your cards**: the AI gives every card a topic (*Biology*, *Finance*…) and groups them, or you sort them into your own categories. Move a card from its right-click menu or the Category box on the open card. Your own categories always win. **Sort all my cards with AI now** groups older cards too
 - **Handwriting and a calm grid.** Titles and greetings (*Good morning*) are handwritten, while category names and card text stay in clean type; everything else sits on an 8-pixel grid, so spacing is the same everywhere
 - **Organized cards.** Sort My cards by newest, oldest, A to Z, or the ones you've reviewed least. Click a section's name to fold it, or fold them all. Echo counts a review each time you flip to the answer or open a card
@@ -85,7 +85,7 @@ Pick the engine in **Settings, Smart cards**. The default, **Automatic**, uses t
 | Engine | What you need | Notes |
 | --- | --- | --- |
 | Automatic | Nothing | The default. Ollama or LM Studio if running, else the built-in AI |
-| Built-in AI, Qwen 2.5 1.5B | Nothing | Runs on your computer, works offline |
+| Built-in AI, Qwen3 1.7B | Nothing | Runs on your computer, works offline. Newer and smarter than the Qwen 2.5 it replaces, same size |
 | Ollama / LM Studio | The app running with a model downloaded | Bigger, more reliable local models, still offline and private |
 | Claude / ChatGPT / Gemini | Your subscription (via its app) or an API key | See below |
 | NVIDIA | A free key from [build.nvidia.com](https://build.nvidia.com) | Bigger models: DeepSeek V3.1 (default), Qwen3 Next 80B, Llama 3.3 70B, or type any model name from NVIDIA |
@@ -102,7 +102,7 @@ Pick the engine in **Settings, Smart cards**. The default, **Automatic**, uses t
 
 If the app is installed and signed in, one click connects it. If it's installed but not signed in, Echo opens its sign-in for you; click Connect again when you're done. If it isn't installed, paste an API key instead and Echo checks it and picks the best model for that key. Echo runs the app in an empty folder with nothing of yours in it, only to write cards. If the subscription can't answer, the built-in AI steps in.
 
-**Faster cards.** When you just say something to remember, Echo skips the "what do you want?" step and makes all its cards in a single AI call, one per topic. The built-in AI reuses its instructions between cards instead of re-reading them, uses all CPU cores to read your words, and stays loaded.
+**Faster cards, same answers.** When you just say something to remember, Echo skips the "what do you want?" step and makes all its cards in a single AI call, one per topic. The built-in AI answers directly instead of thinking out loud first, reads its instructions once at startup and reuses them, uses all CPU cores to read your words, and guesses ahead by copying text it has already seen, checking every guess, so the answer is exactly the same, only sooner.
 
 Echo never loses a card. If NVIDIA, Ollama or LM Studio doesn't answer, the built-in AI makes it. If that can't run either, Echo makes a simple card from your own words, still titled by its main topic.
 

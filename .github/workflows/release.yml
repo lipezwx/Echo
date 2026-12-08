@@ -59,8 +59,8 @@ jobs:
       - name: Download the Whisper voice model (bundled, so voice works offline)
         run: python -c "from faster_whisper import download_model; download_model('base', output_dir='models/whisper-base')"
 
-      - name: Download the built-in AI model, Qwen 2.5 (bundled, so smart cards work offline)
-        run: python -c "from huggingface_hub import hf_hub_download; hf_hub_download('Qwen/Qwen2.5-1.5B-Instruct-GGUF', 'qwen2.5-1.5b-instruct-q4_k_m.gguf', local_dir='models/qwen')"
+      - name: Download the built-in AI model named in echo.py (bundled, so smart cards work offline)
+        run: python installer/get_model.py
 
       - name: Build Echo
         shell: bash
