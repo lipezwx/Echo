@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.png" width="128" alt="Echo app icon">
+<img src="assets/icon.png" width="160" alt="Echo app icon: a friendly ghost waving hello">
 
 # Echo
 

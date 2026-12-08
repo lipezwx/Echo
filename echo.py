@@ -352,23 +352,53 @@ def squircle(s, n=5.0, inset=0.0):
         path.moveTo(pt) if i == 0 else path.lineTo(pt)
     path.closeSubpath(); return path
 
+def soft(p, path, col, size, k=10):
+    """Paint path as a blurred shape (drawn small, scaled up): soft shadows and glows."""
+    sm = QPixmap(max(2, int(size / k)), max(2, int(size / k))); sm.fill(Qt.transparent); q = QPainter(sm)
+    q.setRenderHint(QPainter.Antialiasing); q.scale(1 / k, 1 / k); q.fillPath(path, col); q.end()
+    p.save(); p.setRenderHint(QPainter.SmoothPixmapTransform); p.drawPixmap(QRectF(0, 0, size, size), sm, QRectF(sm.rect())); p.restore()
+
 def logo(size):
-    s = size; pm = QPixmap(s, s); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
-    shape = squircle(s)
-    g = QLinearGradient(0, 0, 0, s); g.setColorAt(0, QColor("#2a2a2a")); g.setColorAt(1, QColor("#050505"))
-    p.fillPath(shape, g); p.setClipPath(shape)
-    glow = QRadialGradient(QPointF(.5 * s, .30 * s), .62 * s)
-    glow.setColorAt(0, QColor(255, 255, 255, 50)); glow.setColorAt(1, QColor(255, 255, 255, 0)); p.fillPath(shape, glow)
-    p.setPen(QPen(QColor(255, 255, 255, 12), max(1, s * .006)))
-    for i in range(-3, 9): x = i * s * .14; p.drawLine(QPointF(x, 0), QPointF(x + s * .3, s))
-    cx, cy = .5 * s, .52 * s; p.setBrush(Qt.NoBrush)
-    for i, r in enumerate((.26, .34, .42)):
-        p.setPen(QPen(QColor(255, 255, 255, (78, 46, 22)[i]), s * .022, Qt.SolidLine, Qt.RoundCap))
-        p.drawEllipse(QPointF(cx, cy), r * s, r * s)
-    w = .34 * s; ghost(p, cx - w / 2, cy - w * .55 + s * .025, w, QColor(0, 0, 0, 110))
-    gg = QLinearGradient(0, cy - w * .55, 0, cy + w * .55); gg.setColorAt(0, QColor("#ffffff")); gg.setColorAt(1, QColor("#d4d4d4"))
-    ghost(p, cx - w / 2, cy - w * .55, w, gg, QColor(BG))
-    p.setClipping(False); p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255, 255, 255, 28), max(1, s * .005))); p.drawPath(squircle(s, inset=s * .003))
+    """Echo's icon: a glossy ghost mascot peeking up into a dark iOS-style squircle. Vector, so it's sharp at any size."""
+    s = size; pm = QPixmap(s, s); pm.fill(Qt.transparent); p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.SmoothPixmapTransform); shape = squircle(s)
+    bg = QLinearGradient(0, 0, s, s); bg.setColorAt(0, QColor("#2e2e33")); bg.setColorAt(.55, QColor("#141416")); bg.setColorAt(1, QColor("#050506"))
+    p.fillPath(shape, bg); p.setClipPath(shape)
+    glow = QRadialGradient(QPointF(.3 * s, .18 * s), .7 * s); glow.setColorAt(0, QColor(255, 255, 255, 46)); glow.setColorAt(1, QColor(255, 255, 255, 0))
+    p.fillPath(shape, glow)
+    # the mascot: big, tilted, rising from the lower right and cropped by the icon's edge
+    w = .80 * s; t = QTransform(); t.translate(.57 * s, .60 * s); t.rotate(-14); t.translate(-w / 2, -.50 * w * 1.1); t.scale(w, w * 1.1)
+    arm = QPainterPath(); arm.addEllipse(QPointF(-.07, .44), .12, .068)                  # a little arm, waving hello
+    body = t.map(GP).united(QTransform().translate(t.map(QPointF(-.02, .46)).x(), t.map(QPointF(-.02, .46)).y()).rotate(52)
+                            .translate(-t.map(QPointF(-.02, .46)).x(), -t.map(QPointF(-.02, .46)).y()).map(t.map(arm)))
+    sh = QTransform(); sh.translate(-.05 * s, .035 * s); soft(p, sh.map(body), QColor(0, 0, 0, 190), s)           # cast shadow
+    fill = QRadialGradient(t.map(QPointF(.34, .22)), .95 * s); fill.setFocalPoint(t.map(QPointF(.3, .16)))
+    fill.setColorAt(0, QColor("#ffffff")); fill.setColorAt(.4, QColor("#f0f0f4")); fill.setColorAt(.78, QColor("#c4c4cc")); fill.setColorAt(1, QColor("#7e7e88"))
+    p.fillPath(body, fill)
+    p.save(); p.setClipPath(body, Qt.IntersectClip)                       # shading inside the body
+    rim = QLinearGradient(t.map(QPointF(0, .5)), t.map(QPointF(.25, .5))); rim.setColorAt(0, QColor(255, 255, 255, 150)); rim.setColorAt(1, QColor(255, 255, 255, 0))
+    p.fillPath(body, rim)
+    core = QRadialGradient(t.map(QPointF(.82, .78)), .55 * s); core.setColorAt(0, QColor(60, 60, 72, 90)); core.setColorAt(1, QColor(60, 60, 72, 0))
+    p.fillPath(body, core)
+    g0 = t.map(QPointF(.28, .12)); gloss = QPainterPath(); gloss.addEllipse(g0, .15 * s, .055 * s)
+    gl = QRadialGradient(g0, .15 * s); gl.setColorAt(0, QColor(255, 255, 255, 255)); gl.setColorAt(.6, QColor(255, 255, 255, 120)); gl.setColorAt(1, QColor(255, 255, 255, 0))
+    p.save(); p.translate(g0); p.rotate(-48); p.translate(-g0); p.fillPath(gloss, gl); p.restore()
+    p.restore()
+    # the face: big round eyes with sparkles, a small happy smile, soft cheeks
+    p.save(); p.setTransform(t, True)                                    # draw in the ghost's own 0..1 space
+    sx = 1.0 / 1.1
+    for ex in (.36, .60):
+        p.setPen(Qt.NoPen); p.setBrush(QColor("#0c0c0f")); p.drawEllipse(QPointF(ex, .36), .072 * sx, .088)
+        p.setBrush(QColor(255, 255, 255)); p.drawEllipse(QPointF(ex - .022, .335), .026 * sx, .03)
+        p.setBrush(QColor(255, 255, 255, 200)); p.drawEllipse(QPointF(ex + .026, .395), .011 * sx, .013)
+    p.setBrush(QColor(255, 150, 170, 80))
+    for ex in (.25, .71): p.drawEllipse(QPointF(ex, .46), .055 * sx, .03)
+    smile = QPainterPath(); smile.moveTo(.43, .465); smile.quadTo(.48, .515, .53, .465)
+    p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor("#0c0c0f"), .02, Qt.SolidLine, Qt.RoundCap)); p.drawPath(smile)
+    p.restore()
+    p.setClipping(False); p.setBrush(Qt.NoBrush)
+    edge = QLinearGradient(0, 0, 0, s); edge.setColorAt(0, QColor(255, 255, 255, 60)); edge.setColorAt(1, QColor(255, 255, 255, 10))
+    p.setPen(QPen(QBrush(edge), max(1, s * .006))); p.drawPath(squircle(s, inset=s * .003))
     p.end(); return pm
 
 # ---------- frosted glass ----------
