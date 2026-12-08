@@ -366,51 +366,23 @@ def logo(size):
     p.fillPath(shape, bg); p.setClipPath(shape)
     glow = QRadialGradient(QPointF(.3 * s, .18 * s), .7 * s); glow.setColorAt(0, QColor(255, 255, 255, 46)); glow.setColorAt(1, QColor(255, 255, 255, 0))
     p.fillPath(shape, glow)
-    # the mascot: big, tilted, rising from the lower right and cropped by the icon's edge
-    w = .80 * s; t = QTransform(); t.translate(.57 * s, .60 * s); t.rotate(-14); t.translate(-w / 2, -.50 * w * 1.1); t.scale(w, w * 1.1)
-    arm = QPainterPath(); arm.addEllipse(QPointF(-.07, .44), .12, .068)                  # a little arm, waving hello
-    body = t.map(GP).united(QTransform().translate(t.map(QPointF(-.02, .46)).x(), t.map(QPointF(-.02, .46)).y()).rotate(66)
-                            .translate(-t.map(QPointF(-.02, .46)).x(), -t.map(QPointF(-.02, .46)).y()).map(t.map(arm)))
-    sh = QTransform(); sh.translate(-.05 * s, .035 * s); soft(p, sh.map(body), QColor(0, 0, 0, 190), s)           # cast shadow
-    fill = QRadialGradient(t.map(QPointF(.34, .22)), .95 * s); fill.setFocalPoint(t.map(QPointF(.3, .16)))
-    fill.setColorAt(0, QColor("#ffffff")); fill.setColorAt(.4, QColor("#f0f0f4")); fill.setColorAt(.78, QColor("#c4c4cc")); fill.setColorAt(1, QColor("#7e7e88"))
+    # the mascot: a plain ghost leaning in from the lower right, cropped by the icon's edge. Few shapes, easy to redraw:
+    # one body, two pie-cut pupils, one open "boo!" mouth.
+    w = .82 * s; t = QTransform(); t.translate(.56 * s, .60 * s); t.rotate(-12); t.translate(-w / 2, -.50 * w * 1.1); t.scale(w, w * 1.1)
+    body = t.map(GP)
+    sh = QTransform(); sh.translate(-.04 * s, .03 * s); soft(p, sh.map(body), QColor(0, 0, 0, 170), s)           # soft shadow
+    fill = QRadialGradient(t.map(QPointF(.32, .2)), 1.0 * s); fill.setColorAt(0, QColor("#ffffff")); fill.setColorAt(.55, QColor("#ececf0")); fill.setColorAt(1, QColor("#a9a9b2"))
     p.fillPath(body, fill)
-    p.save(); p.setClipPath(body, Qt.IntersectClip)                       # shading inside the body
-    rim = QLinearGradient(t.map(QPointF(0, .5)), t.map(QPointF(.25, .5))); rim.setColorAt(0, QColor(255, 255, 255, 150)); rim.setColorAt(1, QColor(255, 255, 255, 0))
-    p.fillPath(body, rim)
-    core = QRadialGradient(t.map(QPointF(.82, .78)), .55 * s); core.setColorAt(0, QColor(60, 60, 72, 90)); core.setColorAt(1, QColor(60, 60, 72, 0))
-    p.fillPath(body, core)
-    g0 = t.map(QPointF(.28, .12)); gloss = QPainterPath(); gloss.addEllipse(g0, .15 * s, .055 * s)
-    gl = QRadialGradient(g0, .15 * s); gl.setColorAt(0, QColor(255, 255, 255, 255)); gl.setColorAt(.6, QColor(255, 255, 255, 120)); gl.setColorAt(1, QColor(255, 255, 255, 0))
-    p.save(); p.translate(g0); p.rotate(-48); p.translate(-g0); p.fillPath(gloss, gl); p.restore()
+    p.save(); p.setTransform(t, True); p.scale(1 / 1000, 1 / 1100)             # the face, in thousandths of the ghost: round stays round
+    ink = QColor("#0e0e11"); p.setPen(Qt.NoPen); p.setBrush(ink)
+    for ex, tilt in ((372, 8), (618, -4)):                                    # pie-cut pupils, looking up and to the side
+        p.save(); p.translate(ex, 360); p.rotate(tilt)
+        pupil = QPainterPath(); pupil.addEllipse(QPointF(0, 0), 62, 104)
+        cut = QPainterPath(); cut.moveTo(6, -18)
+        for a_ in range(-82, -16, 2): cut.lineTo(6 + 170 * math.cos(math.radians(a_)), -18 + 170 * math.sin(math.radians(a_)))
+        cut.closeSubpath(); p.drawPath(pupil.subtracted(cut)); p.restore()
+    p.save(); p.translate(498, 575); p.rotate(-6); p.drawEllipse(QPointF(0, 0), 58, 74); p.restore()   # "boo!"
     p.restore()
-    # the face, in the ghost's own 0..1 space: old-cartoon pie-cut eyes, raised brows, an open "boo!" mouth
-    p.save(); p.setTransform(t, True); k = 1 / 1.1                       # k keeps circles round (the space is 10% taller)
-    ink = QColor("#101014"); line = lambda wd: QPen(ink, wd, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    for ex, ey, tilt in ((.365, .345, 6), (.615, .335, -6)):
-        p.save(); p.translate(ex, ey); p.scale(k / 1000, k * k / 1000 / k); p.rotate(tilt)          # work in thousandths: smooth curves
-        line = lambda wd: QPen(ink, wd * 1000, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(line(.014)); p.setBrush(QColor("#ffffff")); p.drawEllipse(QPointF(0, 0), 92, 128)           # the white of the eye
-        pupil = QPainterPath(); pupil.addEllipse(QPointF(8, 18), 62, 98)
-        cut = QPainterPath(); cut.moveTo(14, -6)                                                         # the pie slice that makes the shine
-        for a_ in range(-80, -14, 2): cut.lineTo(14 + 160 * math.cos(math.radians(a_)), -6 + 160 * math.sin(math.radians(a_)))
-        cut.closeSubpath(); p.setPen(Qt.NoPen); p.setBrush(ink); p.drawPath(pupil.subtracted(cut))
-        p.setBrush(Qt.NoBrush); p.setPen(line(.022))                                                    # a raised, surprised brow
-        brow = QPainterPath(); brow.moveTo(-72, -172); brow.quadTo(0, -228, 74, -178); p.drawPath(brow)
-        p.restore()
-    line = lambda wd: QPen(ink, wd, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    p.save(); p.translate(.49, .54); p.scale(1, k); p.rotate(-4)                                         # "boo!"
-    mouth = QPainterPath(); mouth.addEllipse(QPointF(0, 0), .058, .072)
-    p.setPen(line(.012)); p.setBrush(ink); p.drawPath(mouth)
-    p.setClipPath(mouth); p.setPen(Qt.NoPen); p.setBrush(QColor("#55555d")); p.drawEllipse(QPointF(.004, .062), .045, .036)   # tongue
-    p.setBrush(QColor(255, 255, 255, 40)); p.drawEllipse(QPointF(-.022, -.04), .02, .012)
-    p.restore()
-    p.restore()
-    p.setPen(QPen(QColor(255, 255, 255, 170), s * .012, Qt.SolidLine, Qt.RoundCap)); p.setBrush(Qt.NoBrush)   # swish lines: he's waving
-    pivot = t.map(QPointF(-.02, .46)); tip = t.map(QPointF(-.19, .44))                                 # where the waving hand ends up
-    q = QTransform().translate(pivot.x(), pivot.y()).rotate(66).translate(-pivot.x(), -pivot.y()); hand = q.map(tip)
-    for i, (r, a0, span) in enumerate(((.06, 30, 75), (.095, 28, 80))):
-        p.drawArc(QRectF(hand.x() - r * s, hand.y() - r * s, 2 * r * s, 2 * r * s), a0 * 16, span * 16)
     p.setClipping(False); p.setBrush(Qt.NoBrush)
     edge = QLinearGradient(0, 0, 0, s); edge.setColorAt(0, QColor(255, 255, 255, 60)); edge.setColorAt(1, QColor(255, 255, 255, 10))
     p.setPen(QPen(QBrush(edge), max(1, s * .006))); p.drawPath(squircle(s, inset=s * .003))
