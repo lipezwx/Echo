@@ -42,7 +42,8 @@ jobs:
 
       - name: Reuse the compiled AI engine (Windows / Linux)
         if: matrix.name != 'macos'
-        uses: actions/cache@v4
+        id: wheel
+        uses: actions/cache/restore@v4
         with:
           path: wheels
           key: llama-cpp-${{ env.LLAMA_CPP }}-${{ matrix.name }}-py312-avx2-v1
@@ -70,6 +71,13 @@ jobs:
             pip install wheels/llama_cpp_python-*.whl
             pip install --prefer-binary -r requirements.txt pyinstaller huggingface_hub pillow
           fi
+
+      - name: Keep the compiled AI engine for next time
+        if: matrix.name != 'macos' && steps.wheel.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: wheels
+          key: llama-cpp-${{ env.LLAMA_CPP }}-${{ matrix.name }}-py312-avx2-v1
 
       - name: Download the Whisper voice model (bundled, so voice works offline)
         run: python -c "from faster_whisper import download_model; download_model('base', output_dir='models/whisper-base')"

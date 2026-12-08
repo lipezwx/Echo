@@ -17,7 +17,6 @@ SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\Echo.exe
 Compression=lzma2/ultra64
 SolidCompression=yes
-LZMANumBlockThreads=4
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 
