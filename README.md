@@ -49,6 +49,13 @@ Voice and smart cards work right away. The speech model and the AI are included 
 
 Echo for iPhone is a native SwiftUI app with the same ghost, the same cards and the same AI choices, made for one hand.
 
+<p align="center">
+  <img src="assets/iphone-welcome.jpg" width="24%" alt="Welcome: hello written by hand">
+  <img src="assets/iphone-today.jpg" width="24%" alt="Today's card">
+  <img src="assets/iphone-talk.jpg" width="24%" alt="Talk to Echo">
+  <img src="assets/iphone-cards.jpg" width="24%" alt="Cards as a deck of playing cards">
+</p>
+
 - **Today.** A big card you tap to turn over in 3D, and swipe away for another. Your streak sits next to the greeting, Duolingo style: it grows each day you look at an answer
 - **Talk.** Touch and hold the ghost and talk; let go and the AI does the rest. His mouth opens with your voice and rings pulse around him. Speech is turned into text on the iPhone. You can also type
 - **Cards, as a deck.** Each category is a playing card with its own living ghost. Press one and it lifts and tilts toward your finger; let go and the ghost flies out at you, the screen dims, and that deck's cards are dealt onto the table. Tap a card to flip it, touch and hold to open, move or delete it
