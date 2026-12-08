@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  LLAMA_CPP: "0.3.38"     # the AI engine version; Windows and Linux compile it once, then reuse it from the cache
+
 jobs:
   build:
     strategy:
@@ -34,6 +37,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Reuse the compiled AI engine (Windows / Linux)
+        if: matrix.name != 'macos'
+        uses: actions/cache@v4
+        with:
+          path: wheels
+          key: llama-cpp-${{ env.LLAMA_CPP }}-${{ matrix.name }}-py312-avx2-v1
 
       - name: System libraries (Linux)
         if: matrix.name == 'linux'
@@ -53,7 +65,10 @@ jobs:
           if [ "${{ matrix.name }}" = macos ]; then
             pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements.txt pyinstaller huggingface_hub pillow
           else
-            pip install --prefer-binary --no-binary llama-cpp-python -r requirements.txt pyinstaller huggingface_hub pillow
+            # compiling llama.cpp takes ~10 minutes on Windows, so it's done once per version and cached
+            ls wheels/llama_cpp_python-*.whl >/dev/null 2>&1 || pip wheel --no-deps --no-binary llama-cpp-python "llama-cpp-python==$LLAMA_CPP" -w wheels
+            pip install wheels/llama_cpp_python-*.whl
+            pip install --prefer-binary -r requirements.txt pyinstaller huggingface_hub pillow
           fi
 
       - name: Download the Whisper voice model (bundled, so voice works offline)
