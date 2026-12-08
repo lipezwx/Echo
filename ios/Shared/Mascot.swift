@@ -138,12 +138,25 @@ struct LivingMascot: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: reduce || !motion)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate + seed * 7
-            let blinkPhase = (t + seed).truncatingRemainder(dividingBy: 4.3)
-            let blink = blinkPhase < 0.14 ? sin(blinkPhase / 0.14 * .pi) : 0
-            let wander = CGPoint(x: sin(t * 0.7 + seed) * 0.6, y: cos(t * 0.5 + seed) * 0.3 - 0.2)
-            MascotView(body_: body_, face: face, look: look ?? wander, boo: boo, blink: blink)
-                .offset(y: reduce || !motion ? 0 : sin(t * 1.6 + seed) * 3)
+            let p = Pose(time: tl.date.timeIntervalSinceReferenceDate, seed: seed, still: reduce || !motion)
+            MascotView(body_: body_, face: face, look: look ?? p.look, boo: boo, blink: p.blink).offset(y: p.bob)
         }
+    }
+}
+
+/// Where a living mascot looks, how far it has bobbed and whether it is blinking, at a moment in time.
+struct Pose {
+    var look: CGPoint
+    var blink: Double
+    var bob: CGFloat
+
+    init(time: Double, seed: Double, still: Bool) {
+        let t: Double = time + seed * 7
+        let phase: Double = (t + seed).truncatingRemainder(dividingBy: 4.3)
+        blink = phase < 0.14 ? sin(phase / 0.14 * Double.pi) : 0
+        let lx: Double = sin(t * 0.7 + seed) * 0.6
+        let ly: Double = cos(t * 0.5 + seed) * 0.3 - 0.2
+        look = CGPoint(x: lx, y: ly)
+        bob = still ? 0 : CGFloat(sin(t * 1.6 + seed) * 3)
     }
 }

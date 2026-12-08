@@ -114,10 +114,22 @@ jobs:
           path: ios/echo-ios-unsigned.ipa
 
       - name: Attach to the release
+        id: pub
         if: github.event_name == 'push'
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
           name: Echo ${{ steps.ver.outputs.v }}
           generate_release_notes: true
           files: ios/echo-ios-unsigned.ipa
+
+      - name: Attach to a draft release instead
+        if: github.event_name == 'push' && steps.pub.outcome == 'failure'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Echo ${{ steps.ver.outputs.v }}
+          generate_release_notes: true
+          files: ios/echo-ios-unsigned.ipa
+          draft: true

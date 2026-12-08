@@ -195,6 +195,8 @@ jobs:
           path: out
           merge-multiple: true
       - name: Publish release
+        id: pub
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
@@ -202,3 +204,15 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: out/*
           generate_release_notes: true
+      # If GitHub won't let the workflow create the tag (it answered 403 for v2.2.0), keep everything as a draft
+      # release instead: the installers are uploaded and one click on "Publish release" makes it public.
+      - name: Save as a draft release instead
+        if: steps.pub.outcome == 'failure'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Echo ${{ steps.ver.outputs.v }}
+          target_commitish: ${{ github.sha }}
+          files: out/*
+          generate_release_notes: true
+          draft: true
