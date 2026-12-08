@@ -238,3 +238,21 @@ PT.update({"Built-in AI  ·  {m}, works offline": "IA embutida  ·  {m}, funcion
 ES.update({"Built-in AI  ·  {m}, works offline": "IA integrada  ·  {m}, funciona sin conexión", "Works on Windows, macOS and Linux.": "Funciona en Windows, macOS y Linux.",
            "Echo adds itself to your startup apps.": "Echo se añade a las apps de inicio.", "Echo adds a login item for you.": "Echo añade un elemento de inicio de sesión.",
            "Echo adds itself to ~/.config/autostart.": "Echo se añade a ~/.config/autostart."})
+
+PT.update({"Automatic  ·  the best AI on this computer": "Automático  ·  a melhor IA deste computador", "Get {n}": "Baixar {n}", "Not running": "Não está aberto",
+           "Cards are made by: {e}": "Os cards são feitos por: {e}",
+           "Automatic uses Ollama or LM Studio when one is running on this computer (Windows, macOS or Linux), and the built-in AI otherwise. If an AI doesn't answer, the next one steps in.":
+           "O automático usa o Ollama ou o LM Studio quando um deles está aberto neste computador (Windows, macOS ou Linux), e a IA embutida nos outros casos. Se uma IA não responder, a próxima assume.",
+           "Sort": "Ordenar", "Newest first": "Mais novos primeiro", "Oldest first": "Mais antigos primeiro", "A to Z": "De A a Z", "Least reviewed": "Menos revisados",
+           "Fold all": "Recolher tudo", "Open all": "Abrir tudo", "Good morning": "Bom dia", "Good afternoon": "Boa tarde", "Good evening": "Boa noite",
+           "Made by {e}": "Feito por {e}", "Click him for a boo!": "Clique nele para um bu!"})
+ES.update({"Automatic  ·  the best AI on this computer": "Automático  ·  la mejor IA de este ordenador", "Get {n}": "Descargar {n}", "Not running": "No está abierto",
+           "Cards are made by: {e}": "Las tarjetas las hace: {e}",
+           "Automatic uses Ollama or LM Studio when one is running on this computer (Windows, macOS or Linux), and the built-in AI otherwise. If an AI doesn't answer, the next one steps in.":
+           "El automático usa Ollama o LM Studio cuando uno está abierto en este ordenador (Windows, macOS o Linux), y la IA integrada en otro caso. Si una IA no responde, entra la siguiente.",
+           "Sort": "Ordenar", "Newest first": "Más nuevas primero", "Oldest first": "Más antiguas primero", "A to Z": "De la A a la Z", "Least reviewed": "Menos repasadas",
+           "Fold all": "Plegar todo", "Open all": "Abrir todo", "Good morning": "Buenos días", "Good afternoon": "Buenas tardes", "Good evening": "Buenas noches",
+           "Made by {e}": "Hecha por {e}", "Click him for a boo!": "¡Haz clic en él para un bu!"})
+
+PT["Click to flip  ·  right-click for more"] = "Clique para virar  ·  botão direito para mais"
+ES["Click to flip  ·  right-click for more"] = "Clic para girar  ·  clic derecho para más"

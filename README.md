@@ -16,7 +16,7 @@
 
 Echo is a small desktop app for remembering things. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
 
-It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, while little ghosts float by. Then you pick two things:
+It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, and its ghost flies around the screen. He follows your pointer, leans into his turns, watches where you are, and goes *boo!* when you click him (or press B), puffing out little ghosts. Then you pick two things:
 
 - **Your main language: English, Português or Español.** The whole app switches on the spot, Echo listens for that language, and the AI writes your cards in it
 - **Personal study or University.** Personal study gives friendly cards with everyday examples. University gives precise cards with the key definition or formula, exam-style questions (recall, application, why), and groups them by course, like *Calculus I* or *Organic Chemistry*
@@ -53,6 +53,8 @@ Voice and smart cards work right away. The speech model and the AI are included 
 - **Always smart.** A built-in AI (Qwen 2.5) makes every card on your computer, no key or internet needed
 - **My cards.** All your cards as a grid of flashcards that flows to fit the window, in one section per group. Click a card to flip it, double-click or ↗ to open it, right-click to move or delete it. New cards are outlined. Search them all
 - **Grouped your way.** Pick in **Settings, Your cards**: the AI gives every card a topic (*Biology*, *Finance*…) and groups them, or you sort them into your own categories. Move a card from its right-click menu or the Category box on the open card. Your own categories always win. **Sort all my cards with AI now** groups older cards too
+- **Handwriting and a calm grid.** Titles, greetings (*Good morning*) and section names are handwritten; everything else sits on an 8-pixel grid, so spacing is the same everywhere
+- **Organized cards.** Sort My cards by newest, oldest, A to Z, or the ones you've reviewed least. Click a section's name to fold it, or fold them all. Echo counts a review each time you flip to the answer or open a card
 - **Made for any window size.** Maximize Echo (the third window button, double-click the top bar, or F11) and text, cards and the talk button grow with it, while lines stay short enough to read
 - **Smooth, light motion.** Cards turn over when you flip them, pages glide in, messages slide up, ghosts drift by. It's all drawn from images prepared once, so it stays fast even full screen. Turn it off in **Settings, Window, Motion effects**
 - **Undo.** Deleting a card shows an **Undo** button (or press Ctrl+Z)
@@ -78,14 +80,18 @@ It works the native way on each system: a startup app entry on Windows, a login 
 
 ## Smart cards
 
-Pick the engine in **Settings, Smart cards**. The same engine powers the voice agent; turn the agent off in **Settings, Voice, AI decides what to do** to make everything you say a single card.
+Pick the engine in **Settings, Smart cards**. The default, **Automatic**, uses the best AI on your computer: if [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) is running (both work on Windows, macOS and Linux), Echo picks your strongest model there, such as Qwen3, Qwen 2.5 or Gemma 3 at around 4 to 14B, and otherwise uses its own built-in AI. Settings shows which apps it found and lets you choose the model. The same engine powers the voice agent; turn the agent off in **Settings, Voice, AI decides what to do** to make everything you say a single card.
 
 | Engine | What you need | Notes |
 | --- | --- | --- |
-| Built-in AI, Qwen 2.5 1.5B | Nothing | The default. Runs on your computer, works offline |
+| Automatic | Nothing | The default. Ollama or LM Studio if running, else the built-in AI |
+| Built-in AI, Qwen 2.5 1.5B | Nothing | Runs on your computer, works offline |
+| Ollama / LM Studio | The app running with a model downloaded | Bigger, more reliable local models, still offline and private |
 | NVIDIA | A free key from [build.nvidia.com](https://build.nvidia.com) | Bigger models: DeepSeek V3.1 (default), Qwen3 Next 80B, Llama 3.3 70B, or type any model name from NVIDIA |
 
-Echo never loses a card. If NVIDIA doesn't answer, the built-in AI makes it. If that can't run either, Echo makes a simple card from your own words, still titled by its main topic.
+**Faster cards.** When you just say something to remember, Echo skips the "what do you want?" step and makes all its cards in a single AI call, one per topic. The built-in AI reuses its instructions between cards instead of re-reading them, uses all CPU cores to read your words, and stays loaded.
+
+Echo never loses a card. If NVIDIA, Ollama or LM Studio doesn't answer, the built-in AI makes it. If that can't run either, Echo makes a simple card from your own words, still titled by its main topic.
 
 ## Frosted glass
 

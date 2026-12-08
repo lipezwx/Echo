@@ -5,16 +5,16 @@ Run:  pip install -r requirements.txt   &&   python echo.py
 """
 import sys, os, json, uuid, time, re, math, random, datetime, shutil, threading, urllib.request
 from pathlib import Path
-from PySide6.QtCore import (Qt, QThread, Signal, QSettings, QTimer, QRectF, QPointF, QElapsedTimer, QEvent, QRect, QObject, QPoint,
+from PySide6.QtCore import (QUrl, QLineF, Qt, QThread, Signal, QSettings, QTimer, QRectF, QPointF, QElapsedTimer, QEvent, QRect, QObject, QPoint,
     QPropertyAnimation, QEasingCurve)
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QBrush, QPixmap, QImage, QIcon, QTransform, QFontDatabase,
-                           QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication, QCursor)
+                           QLinearGradient, QRadialGradient, QKeySequence, QShortcut, QFont, QGuiApplication, QCursor, QDesktopServices)
 from PySide6.QtWidgets import (QSizePolicy, QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QFrame, QScrollArea, QStackedWidget, QTextEdit, QLineEdit, QButtonGroup, QGridLayout, QMenu, QInputDialog,
     QSystemTrayIcon, QGraphicsOpacityEffect)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: near-black greys with bright text, high contrast and easy to read ----------
@@ -23,6 +23,7 @@ PANEL = (19, 19, 21)                                                      # the 
 SURF, RAISED, WELL = "#1d1d20", "#2a2a2e", "#0e0e10"                     # cards, things you point at, text boxes
 LINE, LINE2 = "#3a3a3f", "#6a6a70"
 SANS, SERIF = '"Inter","Segoe UI",sans-serif', '"Instrument Serif","Georgia",serif'
+HAND = '"Sacramento","Segoe Script","Snell Roundhand",cursive'          # the handwriting: titles, greetings, the brand
 RADIUS = 20
 MOD = "⌘" if sys.platform == "darwin" else "Ctrl+"                            # Qt maps Ctrl to Cmd on a Mac
 
@@ -224,11 +225,18 @@ def local_llm():
     with _llock:
         if _local is None:
             from llama_cpp import Llama
-            _local = Llama(model_path=str(local_file() or fetch_local()), n_ctx=2048, n_batch=256, verbose=False,
-                           n_threads=max(2, min(8, (os.cpu_count() or 4) // 2)))
+            cores = os.cpu_count() or 4
+            kw = dict(model_path=str(local_file() or fetch_local()), n_ctx=3072, n_batch=512, verbose=False, use_mmap=True,
+                      n_threads=max(2, min(12, cores // 2 if cores > 4 else cores)), n_threads_batch=max(2, min(16, cores)))
+            try: _local = Llama(flash_attn=True, **kw)                        # faster where the CPU build supports it
+            except Exception: _local = Llama(**kw)
+            try:
+                from llama_cpp import LlamaRAMCache
+                _local.set_cache(LlamaRAMCache(capacity_bytes=256 << 20))     # the long instructions are only read once
+            except Exception as e: log(f"no prompt cache: {e}")
     return _local
 
-def ask_local(text, sys_=SYS, schema=SCHEMA, tokens=700):
+def ask_local(text, sys_=SYS, schema=SCHEMA, tokens=560):
     m = local_llm()
     with _llock:                                                          # one request at a time on the same model
         r = m.create_chat_completion(messages=[{"role": "system", "content": sys_}, {"role": "user", "content": text}],
@@ -242,8 +250,88 @@ def ask_nvidia(text, sys_=SYS, schema=None, tokens=900):
                                {"Content-Type": "application/json", "Authorization": "Bearer " + cfg("key")})
     return json.load(urllib.request.urlopen(r, timeout=60))["choices"][0]["message"]["content"]
 
+# ---------- AI apps already on this computer: Ollama and LM Studio (Windows, macOS and Linux) ----------
+AGENT_APPS = {"ollama": ("Ollama", "http://127.0.0.1:11434", "https://ollama.com/download"),
+              "lmstudio": ("LM Studio", "http://127.0.0.1:1234", "https://lmstudio.ai")}
+PREFER = [r"qwen3", r"qwen2\.5", r"gemma[-_ ]?3", r"llama[-_ ]?3\.[123]", r"mistral", r"phi[-_ ]?4", r"granite", r"llama"]
+LOCALNET = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # talk to this computer directly, never via a proxy
+
+def model_rank(name):
+    """Higher is better for making cards: a known good family, around 4 to 14 billion parameters."""
+    n = name.lower()
+    if any(x in n for x in ("embed", "rerank", "whisper", "tts", "clip")): return -1
+    fam = next((len(PREFER) - i for i, pat in enumerate(PREFER) if re.search(pat, n)), 0)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*b\b", re.sub(r"[:_-]", " ", n)); size = float(m.group(1)) if m else 4.0
+    return fam * 10 + 6 - abs(math.log2(max(.5, size) / 7)) - (4 if size > 20 else 0) - (25 if size < 2 else 0)
+
+_AG = {"found": {}, "at": 0.0}
+def find_agents(force=False):
+    """Which local AI apps are running right now, and their models, best first. Takes a moment; remembered for a minute."""
+    if not force and time.time() - _AG["at"] < 60: return _AG["found"]
+    found = {}
+    for key, (_, base, _) in AGENT_APPS.items():
+        try:
+            d = json.load(LOCALNET.open(base + ("/api/tags" if key == "ollama" else "/v1/models"), timeout=.8))
+            ms = [m["name"] for m in d.get("models", [])] if key == "ollama" else [m["id"] for m in d.get("data", [])]
+            ms = sorted((m for m in ms if model_rank(m) >= 0), key=model_rank, reverse=True)
+            if ms: found[key] = ms
+        except Exception: pass
+    _AG.update(found=found, at=time.time()); return found
+
+def agent_model(key):
+    ms = find_agents().get(key, []); pick = str(cfg(f"{key}_model") or "")
+    return pick if pick in ms else (ms[0] if ms else "")
+
+def ask_ollama(text, sys_=SYS, schema=SCHEMA, tokens=700):
+    m = agent_model("ollama")
+    body = {"model": m, "stream": False, "keep_alive": "30m", "format": schema or "json", "options": {"temperature": .2, "num_predict": tokens},
+            "messages": [{"role": "system", "content": sys_}, {"role": "user", "content": text}]}
+    if "qwen3" in m.lower(): body["think"] = False                      # straight to the answer, no long thinking
+    r = urllib.request.Request(AGENT_APPS["ollama"][1] + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return json.load(LOCALNET.open(r, timeout=180))["message"]["content"]
+
+def ask_lmstudio(text, sys_=SYS, schema=SCHEMA, tokens=700):
+    body = {"model": agent_model("lmstudio"), "temperature": .2, "max_tokens": tokens,
+            "messages": [{"role": "system", "content": sys_}, {"role": "user", "content": text}]}
+    if schema: body["response_format"] = {"type": "json_schema", "json_schema": {"name": "echo", "strict": True, "schema": schema}}
+    r = urllib.request.Request(AGENT_APPS["lmstudio"][1] + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return json.load(LOCALNET.open(r, timeout=180))["choices"][0]["message"]["content"]
+
+ASK = {"ollama": ask_ollama, "lmstudio": ask_lmstudio}
 def engines():
-    return ([("nvidia", ask_nvidia)] if cfg("engine", "local") == "nvidia" and cfg("key") else []) + [("local", ask_local)]
+    """Which AIs to try, in order. Automatic: an AI app on this computer if one is running, then the built-in AI."""
+    e = cfg("engine", "auto"); out = []
+    if e == "nvidia" and cfg("key"): out.append(("nvidia", ask_nvidia))
+    if e in ("auto", "ollama", "lmstudio"):
+        ag = find_agents()
+        for k in (("ollama", "lmstudio") if e == "auto" else (e,)):
+            if k in ag: out.append((k, ASK[k]))
+    return out + [("local", ask_local)]
+
+def engine_name(key):
+    return {"local": f"{LOCAL_MODEL[0]} (built-in)", "nvidia": "NVIDIA"}.get(key) or f"{AGENT_APPS[key][0]} · {agent_model(key)}"
+
+MULTI = {"type": "object", "required": ["cards"], "properties": {"cards": {"type": "array", "minItems": 1, "maxItems": 5, "items": SCHEMA}}}
+def make_cards(text):
+    """One AI call that may return several cards: one per topic the user talked about. Never fails."""
+    sys_ = tune(SYS.replace("make one flashcard that teaches it well", "make a flashcard that teaches it well. If they talk about "
+                            "several clearly different topics, make one card per topic, at most 5")
+                .replace("Reply ONLY with JSON:\n{", 'Reply ONLY with JSON: {"cards": [ one or more of {').rstrip("}") + "}]}")
+    for name, ask in engines():
+        try:
+            t0 = time.time(); raw = re.sub(r"<think>.*?</think>", "", ask(text, sys_, MULTI, 520 * 2), flags=re.S)
+            items = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))["cards"][:5]
+            out = [{**parse(json.dumps(c, ensure_ascii=False), text), "by": name} for c in items if isinstance(c, dict)]
+            if out: log(f"{len(out)} card(s) by {name} in {time.time() - t0:.1f}s"); return out
+        except Exception as e: log(f"{name} AI failed: {e}")
+    return [offline_card(text)]
+
+QWORDS = (r"^(what|why|how|who|when|where|which|is|are|can|could|does|do|did|should|o que|por ?que|como|quem|quando|onde|qual|quais|"
+          r"qu[eé]|c[oó]mo|qui[eé]n|cu[aá]ndo|d[oó]nde|cu[aá]l)\b")
+def quick_cards(text):
+    """True when it's plainly something to remember, so we can skip asking the AI what to do (about twice as fast)."""
+    low = text.lower().strip()
+    return rule_broker(text)["action"] == "cards" and not low.endswith("?") and not re.match(QWORDS, low)
 
 def make_card(text):
     """NVIDIA first if you picked it, then the built-in AI, then a simple card from your own words. Never fails."""
@@ -300,7 +388,11 @@ def broker(text):
 
 def route(text, smart=True):
     """Decide, then do the slow part (making cards) here on the worker thread."""
-    r = broker(text) if smart else {"action": "cards", "items": [text], "reply": "", "query": ""}
+    if not smart or quick_cards(text):                                    # plainly a note: one AI call makes all its cards
+        new = make_cards(text) if smart else [make_card(text)]
+        return {"action": "cards", "items": [text], "reply": "", "query": "",
+                "cards": [{"id": uuid.uuid4().hex, "created": time.time() + i * 1e-3, "source": text, **c} for i, c in enumerate(new)]}
+    r = broker(text)
     if r["action"] == "cards":
         r["cards"] = [{"id": uuid.uuid4().hex, "created": time.time() + i * 1e-3, "source": it, **make_card(it)}
                       for i, it in enumerate(r["items"])]
@@ -358,6 +450,30 @@ def soft(p, path, col, size, k=10):
     q.setRenderHint(QPainter.Antialiasing); q.scale(1 / k, 1 / k); q.fillPath(path, col); q.end()
     p.save(); p.setRenderHint(QPainter.SmoothPixmapTransform); p.drawPixmap(QRectF(0, 0, size, size), sm, QRectF(sm.rect())); p.restore()
 
+_PUPIL = {}
+def pupil_path():
+    """A pie-cut pupil (old-cartoon style), in thousandths of the ghost. Made once."""
+    if not _PUPIL:
+        pu = QPainterPath(); pu.addEllipse(QPointF(0, 0), 62, 104); cut = QPainterPath(); cut.moveTo(6, -18)
+        for a_ in range(-82, -16, 2): cut.lineTo(6 + 170 * math.cos(math.radians(a_)), -18 + 170 * math.sin(math.radians(a_)))
+        cut.closeSubpath(); _PUPIL["p"] = pu.subtracted(cut)
+    return _PUPIL["p"]
+
+def mascot(p, t, look=(0.0, 0.0), boo=0.0, body=True):
+    """Echo's ghost: one white body, two pie-cut pupils, one open "boo!" mouth.
+    t maps the ghost's 0..1 box onto the painter. look (-1..1) moves the pupils; boo (0..1) opens the mouth wider."""
+    if body:
+        fill = QRadialGradient(t.map(QPointF(.32, .2)), QLineF(t.map(QPointF(0, 0)), t.map(QPointF(1, 1))).length() * .85)
+        fill.setColorAt(0, QColor("#ffffff")); fill.setColorAt(.55, QColor("#ececf0")); fill.setColorAt(1, QColor("#a9a9b2"))
+        p.fillPath(t.map(GP), fill)
+    p.save(); p.setTransform(t, True); p.scale(1 / 1000, 1 / 1100); p.setPen(Qt.NoPen)
+    if body: p.setBrush(QColor("#0e0e11"))                                 # without the body, the caller's brush colours the face
+    lx, ly = max(-1, min(1, look[0])) * 34, max(-1, min(1, look[1])) * 30
+    for ex, tilt in ((372, 8), (618, -4)):
+        p.save(); p.translate(ex + lx, 360 + ly); p.rotate(tilt); p.scale(1 + .06 * boo, 1 + .12 * boo); p.drawPath(pupil_path()); p.restore()
+    p.save(); p.translate(498 + lx * .4, 575 + ly * .3); p.rotate(-6); p.drawEllipse(QPointF(0, 0), 58 * (1 + .35 * boo), 74 * (1 + .55 * boo)); p.restore()
+    p.restore()
+
 def logo(size):
     """Echo's icon: a glossy ghost mascot peeking up into a dark iOS-style squircle. Vector, so it's sharp at any size."""
     s = size; pm = QPixmap(s, s); pm.fill(Qt.transparent); p = QPainter(pm)
@@ -366,23 +482,10 @@ def logo(size):
     p.fillPath(shape, bg); p.setClipPath(shape)
     glow = QRadialGradient(QPointF(.3 * s, .18 * s), .7 * s); glow.setColorAt(0, QColor(255, 255, 255, 46)); glow.setColorAt(1, QColor(255, 255, 255, 0))
     p.fillPath(shape, glow)
-    # the mascot: a plain ghost leaning in from the lower right, cropped by the icon's edge. Few shapes, easy to redraw:
-    # one body, two pie-cut pupils, one open "boo!" mouth.
+    # the mascot, leaning in from the lower right and cropped by the icon's edge
     w = .82 * s; t = QTransform(); t.translate(.56 * s, .60 * s); t.rotate(-12); t.translate(-w / 2, -.50 * w * 1.1); t.scale(w, w * 1.1)
-    body = t.map(GP)
-    sh = QTransform(); sh.translate(-.04 * s, .03 * s); soft(p, sh.map(body), QColor(0, 0, 0, 170), s)           # soft shadow
-    fill = QRadialGradient(t.map(QPointF(.32, .2)), 1.0 * s); fill.setColorAt(0, QColor("#ffffff")); fill.setColorAt(.55, QColor("#ececf0")); fill.setColorAt(1, QColor("#a9a9b2"))
-    p.fillPath(body, fill)
-    p.save(); p.setTransform(t, True); p.scale(1 / 1000, 1 / 1100)             # the face, in thousandths of the ghost: round stays round
-    ink = QColor("#0e0e11"); p.setPen(Qt.NoPen); p.setBrush(ink)
-    for ex, tilt in ((372, 8), (618, -4)):                                    # pie-cut pupils, looking up and to the side
-        p.save(); p.translate(ex, 360); p.rotate(tilt)
-        pupil = QPainterPath(); pupil.addEllipse(QPointF(0, 0), 62, 104)
-        cut = QPainterPath(); cut.moveTo(6, -18)
-        for a_ in range(-82, -16, 2): cut.lineTo(6 + 170 * math.cos(math.radians(a_)), -18 + 170 * math.sin(math.radians(a_)))
-        cut.closeSubpath(); p.drawPath(pupil.subtracted(cut)); p.restore()
-    p.save(); p.translate(498, 575); p.rotate(-6); p.drawEllipse(QPointF(0, 0), 58, 74); p.restore()   # "boo!"
-    p.restore()
+    sh = QTransform(); sh.translate(-.04 * s, .03 * s); soft(p, sh.map(t.map(GP)), QColor(0, 0, 0, 170), s)     # soft shadow
+    mascot(p, t)
     p.setClipping(False); p.setBrush(Qt.NoBrush)
     edge = QLinearGradient(0, 0, 0, s); edge.setColorAt(0, QColor(255, 255, 255, 60)); edge.setColorAt(1, QColor(255, 255, 255, 10))
     p.setPen(QPen(QBrush(edge), max(1, s * .006))); p.drawPath(squircle(s, inset=s * .003))
@@ -431,7 +534,7 @@ def sprite(w, eye=(8, 8, 9)):
     if key not in _SPR:
         dpr = max(1.0, QGuiApplication.primaryScreen().devicePixelRatio() if QGuiApplication.primaryScreen() else 1.0)
         pm = QPixmap(int(w * dpr) + 2, int(w * 1.1 * dpr) + 2); pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
-        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); ghost(p, 0, 0, w, QColor(255, 255, 255), QColor(*eye)); p.end()
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); m = QTransform(); m.scale(w, w * 1.1); mascot(p, m); p.end()   # the same face as the icon
         _SPR[key] = pm
     return _SPR[key]
 
@@ -448,8 +551,7 @@ def big_ghost(h, dpr=1.0):
     p.fillPath(body, fill)
     edge = QLinearGradient(0, y, 0, y + s); edge.setColorAt(0, QColor(255, 255, 255, 60)); edge.setColorAt(1, QColor(255, 255, 255, 0))
     p.setPen(QPen(QBrush(edge), max(1.2, w * .004))); p.setBrush(Qt.NoBrush); p.drawPath(body)
-    p.setPen(Qt.NoPen); p.setBrush(QColor(*PANEL, 170))
-    for ex in (.36, .64): p.drawEllipse(QPointF(x + ex * w, y + .42 * s), w * .058, w * .076)
+    p.setBrush(QColor(*PANEL, 190)); mascot(p, t, body=False)              # the mascot's pie-cut eyes and "boo!"
     p.end(); return pm
 
 def grain(n=96, a=14):
@@ -565,9 +667,9 @@ class TabBar(QFrame):
 class Toolbar(QWidget):
     """Draggable top strip: window buttons on the left, tabs in the middle, record and pin on the right."""
     def __init__(s, win, tabs):
-        super().__init__(); s.win = win; s.setFixedHeight(62)
-        h = QHBoxLayout(s); h.setContentsMargins(14, 0, 14, 0); h.setSpacing(0)
-        lw = QWidget(); lw.setFixedWidth(236); l = QHBoxLayout(lw); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(12)
+        super().__init__(); s.win = win; s.setFixedHeight(64)
+        h = QHBoxLayout(s); h.setContentsMargins(16, 0, 16, 0); h.setSpacing(0)
+        lw = QWidget(); lw.setFixedWidth(236); l = QHBoxLayout(lw); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(16)
         ic = QLabel(); ic.setPixmap(logo(96).scaled(28, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         t = QLabel("Echo"); t.setObjectName("brand"); l.addWidget(Lights(win)); l.addWidget(ic); l.addWidget(t); l.addStretch()
         rw = QWidget(); rw.setFixedWidth(236); r = QHBoxLayout(rw); r.setContentsMargins(0, 0, 0, 0); r.setSpacing(8); r.addStretch()
@@ -584,15 +686,18 @@ class Toolbar(QWidget):
 
 # ---------- styles ----------
 QSS = f"""
-* {{ font-family:{SANS}; font-size:17px; color:{TX}; }}
+* {{ font-family:{SANS}; font-size:18px; color:{TX}; }}
 QLabel {{ background:transparent; }}
 QToolTip {{ background:{RAISED}; color:{WHITE}; border:1px solid {LINE}; padding:6px 10px; border-radius:8px; font-size:14px; }}
 QScrollArea, #page {{ background:transparent; border:0; }}
-#brand {{ font-family:{SERIF}; font-size:25px; color:{WHITE}; }}
+#brand {{ font-family:{HAND}; font-size:34px; color:{WHITE}; }}
+#hand {{ font-family:{HAND}; font-size:48px; color:{WHITE}; }}
 #h1 {{ font-family:{SERIF}; font-size:42px; color:{WHITE}; }}
-#h2 {{ font-family:{SERIF}; font-size:34px; color:{WHITE}; }}
+#h2 {{ font-family:{HAND}; font-size:48px; color:{WHITE}; }}
 #over {{ color:{MUT}; font-size:15px; font-weight:600; }}
-#section {{ font-family:{SERIF}; font-style:italic; color:{WHITE}; font-size:25px; padding-top:8px; }}
+#section {{ font-family:{HAND}; color:{WHITE}; font-size:40px; padding-top:8px; }}
+QPushButton#sechead {{ font-family:{HAND}; color:{WHITE}; font-size:40px; font-weight:400; background:transparent; border:0; padding:0 8px 0 0; text-align:left; }}
+QPushButton#sechead:hover {{ color:#ffffff; background:transparent; text-decoration:underline; }}
 #label {{ color:{MUT}; font-size:15px; font-weight:600; }}
 #mut {{ color:{MUT}; font-size:16px; }}
 #body {{ font-size:17px; color:{WHITE}; }}
@@ -662,6 +767,8 @@ QScrollBar::handle:vertical {{ background:{LINE2}; border-radius:4px; min-height
 QScrollBar::handle:vertical:hover {{ background:{MUT}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height:0; }}
 #hello {{ background:transparent; }}
+#dot {{ color:{LINE2}; font-size:14px; }}
+#dot[on="true"] {{ color:{WHITE}; }}
 QPushButton#choice {{ background:{SURF}; border:2px solid {LINE}; border-radius:16px; padding:0; text-align:left; }}
 QPushButton#choice:hover {{ border-color:{LINE2}; background:{RAISED}; }}
 QPushButton#choice:checked {{ background:{WHITE}; border-color:{WHITE}; }}
@@ -749,14 +856,16 @@ def flip_anim(w, swap):
     w.setProperty("flipping", True); repolish(w); FlipFx(w, before, after)
 
 class Flip(QFrame):
-    def __init__(s, c):
-        super().__init__(); s.setObjectName("flip"); s.c, s.back = c, False; s.setCursor(Qt.PointingHandCursor)
+    def __init__(s, c, on_seen=None):
+        super().__init__(); s.setObjectName("flip"); s.c, s.back, s.on_seen = c, False, on_seen; s.setCursor(Qt.PointingHandCursor)
         s.setFocusPolicy(Qt.StrongFocus); s.setMinimumHeight(170)
-        v = QVBoxLayout(s); v.setContentsMargins(24, 18, 24, 16); v.setSpacing(10)
+        v = QVBoxLayout(s); v.setContentsMargins(24, 24, 24, 16); v.setSpacing(8)
         top = QHBoxLayout(); s.k = L("Question", "pill", False); top.addWidget(s.k); top.addStretch(); v.addLayout(top)
         s.t = L(c["front"], "q"); v.addWidget(s.t); v.addStretch()
         s.h = L("Click or press Space to see the answer", "mut"); s.h.setAlignment(Qt.AlignCenter); v.addWidget(s.h)
-    def flip(s): flip_anim(s, s.swap)
+    def flip(s):
+        flip_anim(s, s.swap)
+        if s.back and s.on_seen: s.on_seen()
     def swap(s):
         s.back = not s.back; s.setProperty("back", s.back); repolish(s)
         s.k.setText(tr("Answer" if s.back else "Question")); s.t.setText(s.c["back"] if s.back else s.c["front"])
@@ -801,7 +910,11 @@ class Mic(Anim, QWidget):
             p.drawArc(QRectF(c.x() - R - 8, c.y() - R - 8, 2 * R + 16, 2 * R + 16), int(-s.t * 400) % 5760, 90 * 16)
         p.setPen(QPen(QColor(255, 255, 255, 255 if s.on else 70), 1.4)); p.setBrush(QColor(WHITE) if s.on else QColor(255, 255, 255, 14)); p.drawEllipse(c, R, R)
         bob = math.sin(s.t * 1.5) * 2.5
-        g = 40 * s.SZ / 180; ghost(p, c.x() - g / 2, c.y() - g * .55 + bob, g, QColor(BG if s.on else WHITE), QColor(WHITE if s.on else BG), look=.04 * math.sin(s.t))
+        g = 46 * s.SZ / 180; m = QTransform(); m.translate(c.x() - g / 2, c.y() - g * .58 + bob); m.scale(g, g * 1.1)
+        look = (math.sin(s.t * .7) * .6, -.3) if not s.on else (0, 0)
+        if s.on:                                                           # listening: a dark ghost on white, mouth moving with your voice
+            p.setPen(Qt.NoPen); p.fillPath(m.map(GP), QColor(BG)); p.setBrush(QColor(WHITE)); mascot(p, m, look, min(1.0, s.lv * 2.2), body=False)
+        else: mascot(p, m, look)
 
 class Switch(QPushButton):
     """An on/off switch, like the ones in macOS settings."""
@@ -827,10 +940,10 @@ class Col(QScrollArea):
         super().__init__(); s.setWidgetResizable(True); s.setFrameShape(QFrame.NoFrame); s.viewport().setAutoFillBackground(False)
         s.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         w = QWidget(); w.setObjectName("page"); s.setWidget(w)
-        s.v = QVBoxLayout(w); s.v.setContentsMargins(*m); s.v.setSpacing(10); s.v.setAlignment(Qt.AlignTop)
+        s.v = QVBoxLayout(w); s.v.setContentsMargins(*m); s.v.setSpacing(8); s.v.setAlignment(Qt.AlignTop)
     def clear(s): wipe(s.v)
     def section(s, t): s.v.addWidget(L(t, "section"))
-    def card(s, *ws, pad=(18, 6, 18, 6)):
+    def card(s, *ws, pad=(24, 8, 24, 8)):
         f = QFrame(); f.setObjectName("card"); v = QVBoxLayout(f); v.setContentsMargins(*pad); v.setSpacing(8)
         for w in ws: v.addWidget(w)
         s.v.addWidget(f); return f
@@ -840,8 +953,8 @@ class Today(QWidget):
     """The card of the day on the left, the questions and the reasoning on the right."""
     def __init__(s, win):
         super().__init__(); s.win = win
-        h = QHBoxLayout(s); h.setContentsMargins(26, 4, 18, 18); h.setSpacing(28)
-        s.left = QVBoxLayout(); s.left.setSpacing(10); s.left.setContentsMargins(0, 0, 0, 0); s.right = Col()
+        h = QHBoxLayout(s); h.setContentsMargins(32, 8, 32, 24); h.setSpacing(32)
+        s.left = QVBoxLayout(); s.left.setSpacing(8); s.left.setContentsMargins(0, 0, 0, 0); s.right = Col()
         h.addLayout(s.left, 5); h.addWidget(s.right, 6); s.qas = []
         sc = lambda k, f: QShortcut(QKeySequence(k), s, f, context=Qt.WidgetWithChildrenShortcut)
         for k in (Qt.Key_Right, Qt.Key_N): sc(k, lambda: s.refresh(s.win.cards, True) if len(s.win.cards) > 1 else None)
@@ -854,18 +967,20 @@ class Today(QWidget):
             s.left.addWidget(L("Say something you want to remember. Echo turns it into a flashcard, and shows you one card every day so it sticks.", "body"))
             b = QPushButton(tr("Make my first card")); b.setObjectName("pri"); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda: s.win.go(1))
             s.left.addSpacing(6); s.left.addWidget(b, 0, Qt.AlignLeft); s.left.addStretch(); s.right.v.addWidget(Art()); return
+        h = datetime.datetime.now().hour
+        s.left.addWidget(L("Good morning" if h < 12 else "Good afternoon" if h < 18 else "Good evening", "hand", False))
         s.left.addWidget(L(d + "  ·  " + tr("Card of the day").lower(), "over")); s.left.addWidget(L(c["title"], "h1"))
-        s.flipw = Flip(c); s.left.addWidget(s.flipw, 1)
+        s.flipw = Flip(c, lambda i=c["id"]: s.win.seen(i)); s.left.addWidget(s.flipw, 1)
         nx = QPushButton(tr("Show me another card  →")); nx.setObjectName("link"); nx.setCursor(Qt.PointingHandCursor); nx.setToolTip(tr("→ or N"))
         nx.setVisible(len(cards) > 1); nx.clicked.connect(lambda: s.refresh(s.win.cards, True)); s.left.addWidget(nx, 0, Qt.AlignLeft)
         s.right.section("Test yourself"); s.right.v.addWidget(L("Answer in your head, then click or press 1, 2 or 3 to check.", "mut"))
-        s.qas = [QA(f"{i + 1}.  " + x["q"], x["a"], i == 0) for i, x in enumerate(c["questions"])]; s.right.card(*s.qas, pad=(18, 0, 18, 0))
-        s.right.section("Why it's true" if not c.get("simple") else "Your notes"); s.right.card(L(c["reasoning"], "body"), pad=(18, 14, 18, 14))
+        s.qas = [QA(f"{i + 1}.  " + x["q"], x["a"], i == 0) for i, x in enumerate(c["questions"])]; s.right.card(*s.qas, pad=(24, 0, 24, 0))
+        s.right.section("Why it's true" if not c.get("simple") else "Your notes"); s.right.card(L(c["reasoning"], "body"), pad=(24, 16, 24, 16))
         QTimer.singleShot(0, s.flipw.setFocus)
 
 class Tile(QFrame):
     """One flashcard in the grid. Click to flip it, double-click or ↗ to open it, right-click for more."""
-    SIZES = [(230, 180), (280, 214), (340, 250), (420, 300)]             # pinch or Ctrl +/- in My cards
+    SIZES = [(240, 184), (288, 224), (352, 264), (432, 320)]             # pinch or Ctrl +/- in My cards
     W, H = SIZES[1]; ui = 1.0
     @classmethod
     def zoom(cls, k):
@@ -874,15 +989,17 @@ class Tile(QFrame):
         super().__init__(); s.setObjectName("tile"); s.c, s.lib, s.back = c, lib, False; s.setProperty("new", new)
         s.setCursor(Qt.PointingHandCursor); s.setFocusPolicy(Qt.StrongFocus); s.setMinimumSize(s.W - 30, s.H); s.setMaximumHeight(s.H)
         s.setToolTip(tr("Click to flip  ·  double-click to open  ·  right-click to move or delete"))
-        v = QVBoxLayout(s); v.setContentsMargins(18, 14, 14, 12); v.setSpacing(8)
-        top = QHBoxLayout(); top.setSpacing(6); s.k = L(c["title"], "pill", False); s.k.setMaximumWidth(s.W - 80)
+        v = QVBoxLayout(s); v.setContentsMargins(24, 16, 16, 16); v.setSpacing(8)
+        top = QHBoxLayout(); top.setSpacing(8); s.k = L(c["title"], "pill", False); s.k.setMaximumWidth(s.W - 80)
         op = QPushButton(tr("↗")); op.setObjectName("open"); op.setCursor(Qt.PointingHandCursor); op.setFixedSize(28, 24)
         op.setToolTip(tr("Open the whole card")); op.clicked.connect(lambda: lib.open(c["id"]))
         top.addWidget(s.k); top.addStretch(); top.addWidget(op); v.addLayout(top)
         s.t = L(c["front"], "tq"); s.t.setAlignment(Qt.AlignLeft | Qt.AlignTop); v.addWidget(s.t, 1)
         when = day_text(datetime.date.fromtimestamp(c["created"])) if c.get("created") else ""
         s.h = L(f"{group_of(c)}  ·  {when}" if when else group_of(c), "is", False); v.addWidget(s.h)
-    def flip(s): flip_anim(s, s.swap)
+    def flip(s):
+        flip_anim(s, s.swap)
+        if s.back: s.lib.win.seen(s.c["id"])
     def swap(s):
         s.back = not s.back; s.setProperty("back", s.back); repolish(s)
         s.t.setText(s.c["back"] if s.back else s.c["front"]); s.t.setObjectName("ta" if s.back else "tq"); repolish(s.t)
@@ -901,16 +1018,16 @@ class Tile(QFrame):
 class Grid(QWidget):
     """Lays its tiles out in as many columns as fit, and re-flows when the window is resized."""
     def __init__(s, tiles=()):
-        super().__init__(); s.g = QGridLayout(s); s.g.setContentsMargins(0, 0, 0, 0); s.g.setSpacing(14); s.tiles, s.cols = list(tiles), 0
+        super().__init__(); s.g = QGridLayout(s); s.g.setContentsMargins(0, 0, 0, 0); s.g.setSpacing(16); s.tiles, s.cols = list(tiles), 0
         s.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed); s.flow()
     def flow(s):
-        cols = max(1, (s.width() + 14) // (Tile.W + 14)) if s.width() > 50 else 3
+        cols = max(1, (s.width() + 14) // (Tile.W + 16)) if s.width() > 50 else 3
         if cols == s.cols and s.g.count() == len(s.tiles): return
         s.cols = cols
         while s.g.count(): s.g.takeAt(0)
         for i, t in enumerate(s.tiles): s.g.addWidget(t, i // cols, i % cols)
         for c in range(8): s.g.setColumnStretch(c, 1 if c < cols else 0)
-        rows = (len(s.tiles) + cols - 1) // cols; s.setFixedHeight(max(0, rows * Tile.H + (rows - 1) * 14))
+        rows = (len(s.tiles) + cols - 1) // cols; s.setFixedHeight(max(0, rows * Tile.H + (rows - 1) * 16))
     def resizeEvent(s, e): s.flow(); super().resizeEvent(e)
 
 class Library(QWidget):
@@ -918,19 +1035,26 @@ class Library(QWidget):
     ALL = "All"
     def __init__(s, win):
         super().__init__(); s.win = win; s.sel = None; s.fresh = set(); s.blobs = {}; s.cat = s.ALL
-        v = QVBoxLayout(s); v.setContentsMargins(26, 4, 18, 18); v.setSpacing(8)
-        bar = QHBoxLayout(); bar.setSpacing(12); s.count = L("", "h2", False); bar.addWidget(s.count)
-        s.hint = L("Click to flip · double-click to open · right-click to move · arrows to move around", "mut", False); s.setFocusPolicy(Qt.StrongFocus); bar.addWidget(s.hint, 0, Qt.AlignBottom); bar.addStretch()
+        v = QVBoxLayout(s); v.setContentsMargins(32, 8, 32, 24); v.setSpacing(8)
+        bar = QHBoxLayout(); bar.setSpacing(16); s.count = L("", "h2", False); bar.addWidget(s.count)
+        s.hint = L("Click to flip  ·  right-click for more", "mut", False); s.setFocusPolicy(Qt.StrongFocus); bar.addWidget(s.hint, 0, Qt.AlignBottom); bar.addStretch()
         s.search = QLineEdit(); s.search.setPlaceholderText(tr("Search your cards   /")); s.search.setClearButtonEnabled(True); s.search.setMinimumWidth(300)
         s.deb = QTimer(s); s.deb.setSingleShot(True); s.deb.setInterval(150)       # wait for a pause in typing
         s.deb.timeout.connect(lambda: s.refresh(s.win.cards)); s.search.textChanged.connect(lambda _: s.deb.start())
         s.back = QPushButton(tr("←  All cards")); s.back.setObjectName("link"); s.back.setCursor(Qt.PointingHandCursor); s.back.clicked.connect(s.close_card)
-        s.back.setToolTip(tr("Esc")); bar.addWidget(s.back); bar.addWidget(s.search); v.addLayout(bar)
-        s.chipbox = QScrollArea(); s.chipbox.setFrameShape(QFrame.NoFrame); s.chipbox.setWidgetResizable(True); s.chipbox.setFixedHeight(40)
+        s.sort = QComboBox(); s.sort.setMinimumWidth(200)
+        for n_, k_ in (("Newest first", "new"), ("Oldest first", "old"), ("A to Z", "az"), ("Least reviewed", "seen")): s.sort.addItem(tr(n_), k_)
+        s.sort.setCurrentIndex(max(0, s.sort.findData(cfg("sort", "new")))); s.sort.setToolTip(tr("Sort"))
+        s.sort.currentIndexChanged.connect(lambda _: (S.setValue("sort", s.sort.currentData()), s.refresh(s.win.cards)))
+        s.fold = QPushButton(); s.fold.setObjectName("link"); s.fold.setCursor(Qt.PointingHandCursor); s.fold.clicked.connect(s.fold_all)
+        s.back.setToolTip(tr("Esc")); bar.addWidget(s.back); bar.addWidget(s.fold); bar.addWidget(s.sort); bar.addWidget(s.search); v.addLayout(bar)
+        try: s.folded = set(json.loads(cfg("folded", "[]")))
+        except Exception: s.folded = set()
+        s.chipbox = QScrollArea(); s.chipbox.setFrameShape(QFrame.NoFrame); s.chipbox.setWidgetResizable(True); s.chipbox.setFixedHeight(48)
         s.chipbox.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff); s.chipbox.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         s.chipbox.viewport().setAutoFillBackground(False); cw = QWidget(); cw.setObjectName("page"); s.chips = QHBoxLayout(cw)
-        s.chips.setContentsMargins(0, 0, 0, 0); s.chips.setSpacing(6); s.chipbox.setWidget(cw); v.addWidget(s.chipbox)
-        s.pages = QStackedWidget(); s.gridcol = Col(); s.gridcol.v.setSpacing(12); s.detail = Col()
+        s.chips.setContentsMargins(0, 0, 0, 0); s.chips.setSpacing(8); s.chipbox.setWidget(cw); v.addWidget(s.chipbox)
+        s.pages = QStackedWidget(); s.gridcol = Col(); s.gridcol.v.setSpacing(16); s.detail = Col()
         s.pages.addWidget(s.gridcol); s.pages.addWidget(s.detail); v.addWidget(s.pages, 1)
         QShortcut(QKeySequence(Qt.Key_Escape), s, lambda: s.close_card() if s.sel else s.search.clear())
     def blob(s, c):
@@ -948,7 +1072,7 @@ class Library(QWidget):
         if s.cat != s.ALL and s.cat not in names: s.cat = s.ALL
         n = len(cards); s.count.setText(count(n) if cards else tr("My cards"))
         s.search.setVisible(bool(cards) and not s.sel); s.back.setVisible(bool(s.sel)); s.hint.setVisible(bool(cards) and not s.sel)
-        s.chipbox.setVisible(bool(cards) and not s.sel)
+        s.chipbox.setVisible(bool(cards) and not s.sel); s.sort.setVisible(bool(cards) and not s.sel)
         if s.sel:
             s.detail.clear(); s.show_card(next(c for c in cards if c["id"] == s.sel)); s.pages.setCurrentIndex(1); return
         wipe(s.chips); s.chip(s.ALL, n)
@@ -957,18 +1081,31 @@ class Library(QWidget):
         s.pages.setCurrentIndex(0); s.gridcol.clear()
         q = s.search.text().strip().lower()
         shown = [c for c in cards if (not q or q in s.blob(c)) and (s.cat == s.ALL or group_of(c) == s.cat)]
+        how = s.sort.currentData()
+        shown.sort(key={"new": lambda c: -c.get("created", 0), "old": lambda c: c.get("created", 0), "az": lambda c: c["title"].lower(),
+                        "seen": lambda c: (c.get("seen", 0), -c.get("created", 0))}[how])
         s.flat = []
         def tile(c): x = Tile(c, s, c["id"] in s.fresh); s.flat.append(x); return x
-        if s.cat == s.ALL and not q and len(gs) > 1:                       # one section per group
+        sectioned = s.cat == s.ALL and not q and len(gs) > 1
+        s.fold.setVisible(sectioned and not s.sel); s.fold.setText(tr("Open all" if s.folded >= set(names) else "Fold all"))
+        if sectioned:                                                      # one section per group; click its name to fold it
             for g, k in gs:
-                hd = QHBoxLayout(); hd.addWidget(L(g, "section", False)); hd.addWidget(L(count(k), "mut", False), 0, Qt.AlignBottom)
-                hd.addStretch(); s.gridcol.v.addLayout(hd); s.gridcol.v.addWidget(Grid(tile(c) for c in shown if group_of(c) == g))
+                hb = QPushButton(("▸   " if g in s.folded else "▾   ") + tr(g)); hb.setObjectName("sechead"); hb.setCursor(Qt.PointingHandCursor)
+                hb.clicked.connect(lambda _=False, g=g: s.toggle_fold(g)); hb.setFocusPolicy(Qt.NoFocus)
+                hd = QHBoxLayout(); hd.setSpacing(16); hd.addWidget(hb); hd.addWidget(L(count(k), "mut", False), 0, Qt.AlignVCenter); hd.addStretch()
+                s.gridcol.v.addLayout(hd)
+                if g not in s.folded: s.gridcol.v.addWidget(Grid(tile(c) for c in shown if group_of(c) == g))
         elif shown: s.gridcol.v.addWidget(Grid(tile(c) for c in shown))
         if not cards:
             s.gridcol.v.addWidget(L("Nothing here yet. Talk to Echo in New card and your flashcards show up here.", "mut"))
             b = QPushButton(tr("Make a card")); b.setObjectName("pri"); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda: s.win.go(1))
             s.gridcol.v.addWidget(b, 0, Qt.AlignLeft); s.gridcol.v.addWidget(Art())
         elif not shown: s.gridcol.v.addWidget(L("Nothing found. Try another word.", "mut"))
+    def toggle_fold(s, g):
+        s.folded ^= {g}; S.setValue("folded", json.dumps(sorted(s.folded))); s.refresh(s.win.cards)
+    def fold_all(s):
+        names = {g for g, _ in groups(s.win.cards)}; s.folded = set() if s.folded >= names else names
+        S.setValue("folded", json.dumps(sorted(s.folded))); s.refresh(s.win.cards)
     def step(s, tile, key):
         """Arrow keys: left/right walk the cards in order, up/down jump a row."""
         if tile not in s.flat: return
@@ -979,7 +1116,7 @@ class Library(QWidget):
         if e.key() in (Qt.Key_Down, Qt.Key_Right) and s.flat and not s.sel: s.flat[0].setFocus()
         elif e.key() == Qt.Key_Slash and not s.sel: s.search.setFocus()
         else: super().keyPressEvent(e)
-    def open(s, i): s.sel = i; s.refresh(s.win.cards)
+    def open(s, i): s.sel = i; s.win.seen(i); s.refresh(s.win.cards)
     def close_card(s): s.sel = None; s.refresh(s.win.cards)
     def find(s, q): s.sel = None; s.cat = s.ALL; s.search.setText(q); s.refresh(s.win.cards)
     def menu(s, c, at):
@@ -1009,8 +1146,8 @@ class Library(QWidget):
         if c.get("created"): d.v.addWidget(L(tr("Made on {d}", d=day_text(datetime.date.fromtimestamp(c["created"]), year=True)), "is", False))
         d.v.addWidget(L(c["front"], "mut"))
         d.section("Answer"); d.v.addWidget(L(c["back"], "body"))
-        d.section("Test yourself"); d.card(*[QA(x["q"], x["a"], i == 0) for i, x in enumerate(c["questions"])], pad=(18, 0, 18, 0))
-        d.section("Your notes" if c.get("simple") else "Why it's true"); d.card(L(c["reasoning"], "body"), pad=(18, 14, 18, 14))
+        d.section("Test yourself"); d.card(*[QA(x["q"], x["a"], i == 0) for i, x in enumerate(c["questions"])], pad=(24, 0, 24, 0))
+        d.section("Your notes" if c.get("simple") else "Why it's true"); d.card(L(c["reasoning"], "body"), pad=(24, 16, 24, 16))
         dl = QPushButton(tr("Delete card")); dl.setObjectName("danger"); dl.setCursor(Qt.PointingHandCursor); dl.setToolTip(tr("You can undo this"))
         dl.clicked.connect(lambda _=False, i=c["id"]: s.win.delete(i)); r = QHBoxLayout(); r.addStretch(); r.addWidget(dl); d.v.addSpacing(4); d.v.addLayout(r)
 
@@ -1018,8 +1155,8 @@ class Capture(QWidget):
     """The ghost on the left, your words on the right."""
     def __init__(s, win):
         super().__init__(); s.win, s.buf, s.src, s.io, s.fmt = win, bytearray(), None, None, None; s.clock = QElapsedTimer()
-        h = QHBoxLayout(s); h.setContentsMargins(26, 4, 26, 18); h.setSpacing(30)
-        lv = QVBoxLayout(); lv.setSpacing(6); lv.addStretch()
+        h = QHBoxLayout(s); h.setContentsMargins(32, 8, 32, 24); h.setSpacing(30)
+        lv = QVBoxLayout(); lv.setSpacing(8); lv.addStretch()
         s.mic = Mic(); lv.addWidget(s.mic, 0, Qt.AlignHCenter)
         s.st = L("Click the ghost or hold Space to talk", "status"); s.st.setAlignment(Qt.AlignCenter); s.st.setFixedWidth(280); lv.addWidget(s.st, 0, Qt.AlignHCenter); lv.addStretch()
         rv = QVBoxLayout(); rv.setSpacing(8)
@@ -1028,7 +1165,7 @@ class Capture(QWidget):
                        "You can also ask it to find, open or delete a card, show today's card, or just ask a question.", "mut"))
         s.tx = QTextEdit(); s.tx.setAcceptRichText(False); s.tx.setPlaceholderText(tr("What you say appears here. You can also type."))
         s.tx.textChanged.connect(s.sync); rv.addWidget(s.tx, 1)
-        s.rep = QFrame(); s.rep.setObjectName("reply"); rl = QHBoxLayout(s.rep); rl.setContentsMargins(16, 10, 10, 10)
+        s.rep = QFrame(); s.rep.setObjectName("reply"); rl = QHBoxLayout(s.rep); rl.setContentsMargins(16, 8, 8, 8)
         s.rept = L("", "body"); rl.addWidget(s.rept, 1); x = QPushButton(tr("✕")); x.setObjectName("open"); x.setFixedSize(28, 24)
         x.setCursor(Qt.PointingHandCursor); x.clicked.connect(s.rep.hide); rl.addWidget(x, 0, Qt.AlignTop); s.rep.hide(); rv.addWidget(s.rep)
         s.go = QPushButton(tr("Send")); s.go.setObjectName("pri"); s.go.setCursor(Qt.PointingHandCursor); s.go.clicked.connect(s.make)
@@ -1103,31 +1240,31 @@ class Setup(QWidget):
     """Voice and window on the left, smarter cards on the right."""
     def __init__(s, win):
         super().__init__(); s.win = win
-        v = QVBoxLayout(s); v.setContentsMargins(26, 4, 18, 18); v.setSpacing(10)
-        cols = QHBoxLayout(); cols.setSpacing(28); a, b = Col(), Col(); cols.addWidget(a, 1); cols.addWidget(b, 1); v.addLayout(cols, 1)
+        v = QVBoxLayout(s); v.setContentsMargins(32, 8, 32, 24); v.setSpacing(8)
+        cols = QHBoxLayout(); cols.setSpacing(32); a, b = Col(), Col(); cols.addWidget(a, 1); cols.addWidget(b, 1); v.addLayout(cols, 1)
         a.section("You and Echo")
         s.mode = QComboBox(); s.mode.addItem(tr("Personal study"), "personal"); s.mode.addItem(tr("University"), "university")
         s.mode.setCurrentIndex(max(0, s.mode.findData(study_mode()))); s.mode.currentIndexChanged.connect(lambda _: s.win.set_profile(mode=s.mode.currentData()))
         s.ui = QComboBox()
         for n, code in UI_LANGS: s.ui.addItem(n, code)
         s.ui.setCurrentIndex(max(0, s.ui.findData(ui_lang()))); s.ui.currentIndexChanged.connect(lambda _: s.win.set_profile(lang=s.ui.currentData()))
-        pr = QWidget(); pg = QGridLayout(pr); pg.setContentsMargins(0, 0, 0, 0); pg.setHorizontalSpacing(12); pg.setVerticalSpacing(6)
+        pr = QWidget(); pg = QGridLayout(pr); pg.setContentsMargins(0, 0, 0, 0); pg.setHorizontalSpacing(12); pg.setVerticalSpacing(8)
         for i, (lab, box) in enumerate((("Echo is for", s.mode), ("Language", s.ui))): pg.addWidget(L(lab, "label"), 0, i); pg.addWidget(box, 1, i)
-        a.card(pr, L("Echo speaks it, listens for it and writes your cards in it.", "mut"), pad=(18, 14, 18, 14))
+        a.card(pr, L("Echo speaks it, listens for it and writes your cards in it.", "mut"), pad=(24, 16, 24, 16))
         a.section("Voice")
         s.mic = QComboBox(); s.lang = QComboBox()
         for n, code in LANGS: s.lang.addItem(tr(n), code)
         s.lang.setCurrentIndex(max(0, s.lang.findData(cfg("lang"))))
-        mr = QWidget(); mh = QHBoxLayout(mr); mh.setContentsMargins(0, 0, 0, 0); mh.setSpacing(12)
+        mr = QWidget(); mh = QHBoxLayout(mr); mh.setContentsMargins(0, 0, 0, 0); mh.setSpacing(16)
         for lab, box in (("Microphone", s.mic), ("Language you speak", s.lang)):
             box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); box.setMinimumContentsLength(8)
             cv = QVBoxLayout(); cv.setSpacing(4); cv.addWidget(L(lab, "label")); cv.addWidget(box); mh.addLayout(cv, 1)
         s.smart = Switch(cfg("broker", "1") != "0"); s.smart.toggled.connect(lambda on: S.setValue("broker", "1" if on else "0"))
-        sr = QWidget(); sh = QHBoxLayout(sr); sh.setContentsMargins(0, 6, 0, 0); st = QVBoxLayout(); st.setSpacing(2)
+        sr = QWidget(); sh = QHBoxLayout(sr); sh.setContentsMargins(0, 8, 0, 0); st = QVBoxLayout(); st.setSpacing(2)
         st.addWidget(L("AI decides what to do", "body"))
         st.addWidget(L("Makes one card per topic, and understands find, open, delete and questions. Off: everything you say becomes one card.", "mut"))
         sh.addLayout(st, 1); sh.addWidget(s.smart, 0, Qt.AlignTop)
-        a.card(mr, L("Voice works offline, right on this computer.", "mut"), sr, pad=(18, 14, 18, 14))
+        a.card(mr, L("Voice works offline, right on this computer.", "mut"), sr, pad=(24, 16, 24, 16))
         a.section("Window")
         s.glass = Switch(cfg("glass", "1") != "0"); s.glass.toggled.connect(s.set_glass)
         gr = QWidget(); gh = QHBoxLayout(gr); gh.setContentsMargins(0, 0, 0, 0)
@@ -1136,17 +1273,20 @@ class Setup(QWidget):
         s.mo = Switch(motion()); s.mo.toggled.connect(lambda on: (S.setValue("motion", "1" if on else "0"), s.win.toast("Saved")))
         mr2 = QWidget(); mh = QHBoxLayout(mr2); mh.setContentsMargins(0, 8, 0, 0); mt = QVBoxLayout(); mt.setSpacing(2)
         mt.addWidget(L("Motion effects", "body")); mt.addWidget(L("Card flips, page slides and drifting ghosts. Turn off for a calmer, lighter Echo.", "mut"))
-        mh.addLayout(mt, 1); mh.addWidget(s.mo, 0, Qt.AlignTop); a.card(gr, mr2, pad=(18, 12, 18, 12))
+        mh.addLayout(mt, 1); mh.addWidget(s.mo, 0, Qt.AlignTop); a.card(gr, mr2, pad=(24, 16, 24, 16))
         a.section("Help")
-        hw = QWidget(); hh = QHBoxLayout(hw); hh.setContentsMargins(0, 0, 0, 0); hh.setSpacing(10)
+        hw = QWidget(); hh = QHBoxLayout(hw); hh.setContentsMargins(0, 0, 0, 0); hh.setSpacing(8)
         for txt, fn in (("Shortcuts and gestures", s.win.help), ("Show the welcome again", s.win.welcome)):
             bt = QPushButton(tr(txt)); bt.setCursor(Qt.PointingHandCursor); bt.clicked.connect(fn); hh.addWidget(bt)
-        hh.addStretch(); a.card(hw, pad=(18, 14, 18, 14))
+        hh.addStretch(); a.card(hw, pad=(24, 16, 24, 16))
         b.section("Smart cards")
-        s.engine = QComboBox(); s.engine.addItem(tr("Built-in AI  ·  {m}, works offline", m=LOCAL_MODEL[0]), "local")
+        s.engine = QComboBox(); s.engine.addItem(tr("Automatic  ·  the best AI on this computer"), "auto")
+        s.engine.addItem(tr("Built-in AI  ·  {m}, works offline", m=LOCAL_MODEL[0]), "local")
+        s.engine.addItem("Ollama", "ollama"); s.engine.addItem("LM Studio", "lmstudio")
         s.engine.addItem(tr("NVIDIA  ·  bigger models, needs a free key"), "nvidia")
-        s.engine.setCurrentIndex(max(0, s.engine.findData(cfg("engine", "local"))))
-        s.nv = QWidget(); nv = QVBoxLayout(s.nv); nv.setContentsMargins(0, 4, 0, 0); nv.setSpacing(8)
+        s.engine.setCurrentIndex(max(0, s.engine.findData(cfg("engine", "auto"))))
+        s.apps = QWidget(); s.apps.setObjectName("page"); s.appv = QVBoxLayout(s.apps); s.appv.setContentsMargins(0, 8, 0, 0); s.appv.setSpacing(8)
+        s.nv = QWidget(); nv = QVBoxLayout(s.nv); nv.setContentsMargins(0, 8, 0, 0); nv.setSpacing(8)
         s.key = QLineEdit(str(cfg("key"))); s.key.setEchoMode(QLineEdit.Password); s.key.setPlaceholderText(tr("Paste your NVIDIA key"))
         eye = QPushButton(tr("Show")); eye.setCheckable(True); eye.setFixedWidth(80)
         eye.toggled.connect(lambda on: (s.key.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password), eye.setText("Hide" if on else "Show")))
@@ -1159,16 +1299,17 @@ class Setup(QWidget):
         if i < 0: s.model.setCurrentIndex(s.model.count() - 1); s.own.setText(cur)
         else: s.model.setCurrentIndex(i)
         s.base = QLineEdit(str(cfg("base", NV_BASE))); s.base.setPlaceholderText(NV_BASE)
-        s.adv = QWidget(); av = QVBoxLayout(s.adv); av.setContentsMargins(0, 2, 0, 0); av.setSpacing(6)
+        s.adv = QWidget(); av = QVBoxLayout(s.adv); av.setContentsMargins(0, 0, 0, 0); av.setSpacing(8)
         av.addWidget(L("Server address", "label")); av.addWidget(s.base); s.adv.hide()
         ab = QPushButton(tr("Advanced")); ab.setObjectName("link"); ab.setCursor(Qt.PointingHandCursor)
         ab.clicked.connect(lambda: (s.adv.setVisible(not s.adv.isVisible()), ab.setText("Hide advanced" if s.adv.isVisible() else "Advanced")))
         for w in (L("Key", "label"), kr, L("Get a free key at <a style='color:#ffffff' href='https://build.nvidia.com'>build.nvidia.com</a>", "mut"),
                   L("Model", "label"), s.model, s.own, ab, s.adv): nv.addWidget(w)
         s.engine.currentIndexChanged.connect(s.sync); s.model.currentIndexChanged.connect(s.sync)
+        s.engine.currentIndexChanged.connect(lambda _: (S.setValue("engine", s.engine.currentData()), s.scan()))
         b.card(L("Engine", "label"), s.engine,
-               L("The built-in AI runs on this computer, so cards are always smart, even offline. With NVIDIA, if it doesn't answer, the built-in AI steps in.", "mut"),
-               s.nv, pad=(18, 14, 18, 16))
+               L("Automatic uses Ollama or LM Studio when one is running on this computer (Windows, macOS or Linux), and the built-in AI otherwise. If an AI doesn't answer, the next one steps in.", "mut"),
+               s.apps, s.nv, pad=(24, 16, 24, 16))
         b.section("Your cards")
         uni = study_mode() == "university"
         s.org = QComboBox(); s.org.addItem(tr("The AI groups them by course" if uni else "The AI groups them by topic"), "auto")
@@ -1177,29 +1318,51 @@ class Setup(QWidget):
         s.regroup = QPushButton(tr("Sort all my cards with AI now")); s.regroup.setCursor(Qt.PointingHandCursor); s.regroup.clicked.connect(s.win.regroup)
         b.card(L("Organize", "label"), s.org,
                L("Either way, right-click a card in My cards to move it. Categories you pick yourself always stay.", "mut"),
-               s.regroup, pad=(18, 14, 18, 16))
+               s.regroup, pad=(24, 16, 24, 16))
         b.section("Daily card")
         s.daily = QComboBox()
         for n, k in DAILY: s.daily.addItem(tr(n), k)
         s.daily.setCurrentIndex(max(0, s.daily.findData(cfg("daily", "off")))); s.daily.currentIndexChanged.connect(s.set_daily)
         s.remind = Switch(cfg("remind", "1") != "0"); s.remind.toggled.connect(lambda on: (S.setValue("remind", "1" if on else "0"), s.win.tray_sync()))
-        rr = QWidget(); rh = QHBoxLayout(rr); rh.setContentsMargins(0, 6, 0, 0); rt = QVBoxLayout(); rt.setSpacing(2)
+        rr = QWidget(); rh = QHBoxLayout(rr); rh.setContentsMargins(0, 8, 0, 0); rt = QVBoxLayout(); rt.setSpacing(2)
         rt.addWidget(L("Keep Echo in the menu bar" if sys.platform == "darwin" else "Keep Echo in the tray", "body"))
         rt.addWidget(L("Closing the window keeps Echo running quietly, so it can show each new day's card.", "mut"))
         rh.addLayout(rt, 1); rh.addWidget(s.remind, 0, Qt.AlignTop)
         tb = QPushButton(tr("Show the notification now")); tb.setCursor(Qt.PointingHandCursor); tb.clicked.connect(lambda: s.win.notify_today(force=True))
-        b.card(L("When you log in", "label"), s.daily, L(tr("Works on Windows, macOS and Linux.") + " " + tr(AUTOSTART_WHERE), "mut"), rr, tb, pad=(18, 14, 18, 16))
+        b.card(L("When you log in", "label"), s.daily, L(tr("Works on Windows, macOS and Linux.") + " " + tr(AUTOSTART_WHERE), "mut"), rr, tb, pad=(24, 16, 24, 16))
         s.sync()
         for lbl in s.findChildren(QLabel):
             if "href" in lbl.text(): lbl.setOpenExternalLinks(True); lbl.setTextFormat(Qt.RichText)
         bar = QHBoxLayout(); bar.addWidget(L(f"Echo {VERSION}", "mut", False)); bar.addStretch()
         sv = QPushButton(tr("Save")); sv.setObjectName("pri"); sv.setCursor(Qt.PointingHandCursor); sv.clicked.connect(s.save); bar.addWidget(sv); v.addLayout(bar)
+    def scan(s):
+        """Look for AI apps in the background, then show what's there."""
+        s.sync(); s._scan = Job(find_agents, True); s._scan.ok.connect(s.fill_apps); s._scan.start()
+    def fill_apps(s, found):
+        wipe(s.appv)
+        for key, (name, _, url) in AGENT_APPS.items():
+            row = QWidget(); h = QHBoxLayout(row); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(16)
+            on = key in found; dot = L("●", "dot", False); dot.setProperty("on", on); repolish(dot); h.addWidget(dot)
+            h.addWidget(L(name, "body", False)); h.addStretch()
+            if on:
+                box = QComboBox(); box.setMinimumWidth(220)
+                for m in found[key]: box.addItem(m, m)
+                box.setCurrentIndex(max(0, box.findData(agent_model(key))))
+                box.currentIndexChanged.connect(lambda _, k=key, b=box: S.setValue(f"{k}_model", b.currentData())); h.addWidget(box)
+            else:
+                h.addWidget(L("Not running", "mut", False))
+                g = QPushButton(tr("Get {n}", n=name)); g.setObjectName("link"); g.setCursor(Qt.PointingHandCursor)
+                g.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u))); h.addWidget(g)
+            s.appv.addWidget(row)
+        s.appv.addWidget(L(tr("Cards are made by: {e}", e=engine_name(engines()[0][0])), "is"))
     def refresh(s):
+        s.scan()
         s.mic.clear(); s.mic.addItem(tr("System default"), "")
         for d in QMediaDevices.audioInputs(): s.mic.addItem(d.description(), d.description())
         s.mic.setCurrentIndex(max(0, s.mic.findData(cfg("mic"))))
     def sync(s):
         s.nv.setVisible(s.engine.currentData() == "nvidia"); s.own.setVisible(s.model.currentData() == "")
+        s.apps.setVisible(s.engine.currentData() in ("auto", "ollama", "lmstudio"))
         s.regroup.setVisible(s.org.currentData() == "auto")
     def set_org(s):
         S.setValue("group", s.org.currentData()); s.sync()
@@ -1257,7 +1420,7 @@ class Choice(QPushButton):
     """A big, clear option: a title and a line underneath. Checkable, so it stays lit when picked."""
     def __init__(s, title, sub=""):
         super().__init__(); s.setObjectName("choice"); s.setCheckable(True); s.setCursor(Qt.PointingHandCursor)
-        v = QVBoxLayout(s); v.setContentsMargins(20, 14, 20, 14); v.setSpacing(4)
+        v = QVBoxLayout(s); v.setContentsMargins(24, 16, 24, 16); v.setSpacing(4)
         s.a = L(title, "ct", False); s.a.setAttribute(Qt.WA_TransparentForMouseEvents); v.addWidget(s.a)
         if sub: s.b = L(sub, "cs"); s.b.setAttribute(Qt.WA_TransparentForMouseEvents); v.addWidget(s.b)
         s.toggled.connect(s.lit); s.lit(False)
@@ -1272,17 +1435,19 @@ class Hello(Overlay):
     def __init__(s, win):
         super().__init__(win); s.t0 = time.monotonic(); s.m = QPointF(0, 0); s.setMouseTracking(True); s.cache = (None, None)
         s.stage, s.t1, s.bgc = 0, None, None
+        s.pos, s.vel, s.aim = QPointF(-200, 200), QPointF(0, 0), None   # the mascot flies in from the left
+        s.moved, s.boo, s.puffs, s.trail, s.last = -9.0, 0.0, [], [], time.monotonic()
         rnd = random.Random(11)
         s.gh = [dict(x=rnd.random(), sp=rnd.uniform(.035, .075), ph=rnd.random(), d=rnd.uniform(.25, 1), sw=rnd.uniform(.6, 1.5)) for _ in range(12)]
         s.gh.sort(key=lambda g: g["d"])                                   # far ghosts first, near ones on top
-        s.v = QVBoxLayout(s); s.v.setContentsMargins(40, 30, 40, 30); s.v.setSpacing(10); s.v.addStretch(14)
+        s.v = QVBoxLayout(s); s.v.setContentsMargins(48, 32, 48, 32); s.v.setSpacing(8); s.v.addStretch(14)
         s.low = QWidget(); s.low.wanted = True; s.v.addWidget(s.low); s.step2 = None; s.v.addStretch(1)
         s.fill0(); s.tm = QTimer(s); s.tm.timeout.connect(s.tick); s.tm.start(16)
     def fill0(s):
-        lv = QVBoxLayout(s.low); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(14)
+        lv = QVBoxLayout(s.low); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(16)
         t1 = L("Welcome to Echo", "h2", False); t1.setAlignment(Qt.AlignCenter)
         t2 = L("Say what you want to remember. Echo turns it into flashcards, and brings one back every day.", "mut"); t2.setAlignment(Qt.AlignCenter)
-        tips = QHBoxLayout(); tips.setSpacing(34); tips.addStretch()
+        tips = QHBoxLayout(); tips.setSpacing(32); tips.addStretch()
         for ks, what in ((["Hold Space"], "to talk"), ([KEYMOD, "1–4"], "to switch tabs"), (["?"], "for every shortcut")):
             tw = QWidget(); th = QHBoxLayout(tw); th.setContentsMargins(0, 0, 0, 0); th.setSpacing(8)
             th.addWidget(keys(*ks)); th.addWidget(L(what, "mut", False)); tips.addWidget(tw)
@@ -1297,17 +1462,17 @@ class Hello(Overlay):
         old = s.step2; s.step2 = QWidget(); s.step2.wanted = True
         if old: s.v.replaceWidget(old, s.step2); old.hide(); old.deleteLater()
         else: s.v.insertWidget(2, s.step2)
-        lv = QVBoxLayout(s.step2); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(10)
+        lv = QVBoxLayout(s.step2); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(8)
         h = L("Make Echo yours", "h2", False); h.setAlignment(Qt.AlignCenter); lv.addWidget(h)
         box = QWidget(); box.setMaximumWidth(860); bv = QVBoxLayout(box); bv.setContentsMargins(0, 0, 0, 0); bv.setSpacing(8)
         bv.addWidget(L("Your main language", "label", False))
-        lr = QHBoxLayout(); lr.setSpacing(10); s.langs = QButtonGroup(s.step2)
+        lr = QHBoxLayout(); lr.setSpacing(8); s.langs = QButtonGroup(s.step2)
         for n, code in UI_LANGS:
             b = Choice(n); b.setChecked(code == ui_lang()); s.langs.addButton(b); lr.addWidget(b, 1)
             b.clicked.connect(lambda _=False, c=code: s.pick_lang(c))
         bv.addLayout(lr); bv.addWidget(L("Echo speaks it, listens for it and writes your cards in it.", "is"))
         bv.addSpacing(8); bv.addWidget(L("What are you studying for?", "label", False))
-        mr = QHBoxLayout(); mr.setSpacing(10); s.modes = QButtonGroup(s.step2)
+        mr = QHBoxLayout(); mr.setSpacing(8); s.modes = QButtonGroup(s.step2)
         for title, sub, k in (("Personal study", "Anything you're curious about. Friendly cards in plain words, with everyday examples.", "personal"),
                               ("University", "Classes and exams. Precise cards grouped by course, with exam-style questions.", "university")):
             b = Choice(tr(title), tr(sub)); b.setChecked(k == study_mode()); s.modes.addButton(b); mr.addWidget(b, 1)
@@ -1324,20 +1489,65 @@ class Hello(Overlay):
     def next(s):
         if s.stage: return
         s.stage, s.t1 = 1, time.monotonic(); s.low.wanted = False; s.low.hide(); s.v.setStretch(0, 5); s.fill1()
+    def size(s): return max(70.0, min(s.width(), s.height()) * .2)
+    def fly(s, now):
+        """Springy flight: toward your pointer while you move it, otherwise a lazy loop around the screen."""
+        dt = min(.05, now - s.last); s.last = now; e = now - s.t0; W, H = s.width(), s.height()
+        if s.aim is not None and now - s.moved < 2.6: goal = s.aim
+        else: goal = QPointF(W * (.5 + .36 * math.sin(e * .37)), H * (.55 + .22 * math.sin(e * .61 + 1)))
+        k, d = (14.0, 5.2) if s.aim is not None and now - s.moved < 2.6 else (5.0, 3.2)
+        acc = (goal - s.pos) * k - s.vel * d; s.vel += acc * dt; s.pos += s.vel * dt
+        s.boo = max(0.0, s.boo - dt * 1.6)
+        s.trail.append((QPointF(s.pos), now)); s.trail = [x for x in s.trail if now - x[1] < .45][-24:]
+        s.puffs = [q for q in s.puffs if now - q[3] < 1.1]
+    def hit(s, pt): return QLineF(pt, s.pos).length() < s.size() * .55
     def tick(s):
-        e = time.monotonic() - s.t0; s.lfx.setOpacity(ease((e - 1.9) / .9))
+        now = time.monotonic(); e = now - s.t0; s.lfx.setOpacity(ease((e - 1.9) / .9))
+        if motion(): s.fly(now)
+        else: s.pos = QPointF(s.width() * .5, s.height() * .62)
         if s.stage and s.step2 is not None: s.sfx.setOpacity(ease((time.monotonic() - s.t1 - .15) / .5))
         s.update()
     def mouseMoveEvent(s, e):
-        s.m = QPointF(e.position().x() / max(1, s.width()) - .5, e.position().y() / max(1, s.height()) - .5); super().mouseMoveEvent(e)
+        pt = e.position(); s.m = QPointF(pt.x() / max(1, s.width()) - .5, pt.y() / max(1, s.height()) - .5)
+        s.ptr = QPointF(pt)
+        s.aim, s.moved = QPointF(pt.x() + s.size() * .9, pt.y() + s.size() * .35), time.monotonic()   # keeps beside your pointer, not under it
+        s.setCursor(Qt.PointingHandCursor if s.hit(pt) else Qt.ArrowCursor); super().mouseMoveEvent(e)
+    def mousePressEvent(s, e):
+        super().mousePressEvent(e)
+        if e.button() == Qt.LeftButton and s.hit(e.position()): s.spook()
+    def spook(s):
+        """Boo! The mouth opens wide, he hops, and little ghosts puff out."""
+        now = time.monotonic(); s.boo = 1.0; s.vel += QPointF(0, -620)
+        for i in range(7):
+            a = math.radians(-90 + (i - 3) * 30 + random.uniform(-8, 8))
+            s.puffs.append((QPointF(s.pos), QPointF(math.cos(a), math.sin(a)) * random.uniform(160, 260), random.uniform(.12, .2), now))
     def keyPressEvent(s, e):
-        if e.key() in (Qt.Key_Return, Qt.Key_Enter) or (e.key() == Qt.Key_Space and not s.stage): s.done() if s.stage else s.next()
+        if e.key() == Qt.Key_B: s.spook()
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter) or (e.key() == Qt.Key_Space and not s.stage): s.done() if s.stage else s.next()
         elif e.key() == Qt.Key_Escape: s.done()
         else: super().keyPressEvent(e)
     def done(s):
         S.setValue("welcomed", "1"); s.win.rebuild(); s.raise_(); s.close_()
     def gone(s):
         s.tm.stop(); s.win.go(0 if s.win.cards else 1)
+    def draw_mascot(s, p, e):
+        now = time.monotonic(); z = s.size()
+        for pt, t_ in s.trail[::3]:                                       # a faint wake behind him
+            a = 1 - (now - t_) / .45; p.setOpacity(s.alpha * .10 * a); p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255))
+            p.drawEllipse(pt + QPointF(0, z * .38), z * .22 * a, z * .08 * a)
+        for o, v, sz, t_ in s.puffs:                                      # puffs from a "boo!"
+            k = (now - t_) / 1.1; pt = o + v * k * (1 - .4 * k); w = z * sz * (1 + .4 * k)
+            p.setOpacity(s.alpha * .8 * (1 - k)); p.drawPixmap(QPointF(pt.x() - w / 2, pt.y() - w * .55), sprite(w))
+        p.setOpacity(s.alpha)
+        tilt = max(-22.0, min(22.0, s.vel.x() * .035)); bob = math.sin(e * 2.2) * z * .03
+        st = max(-.12, min(.12, -s.vel.y() * .00018)) + .08 * s.boo * math.sin((1 - s.boo) * 18)   # stretch when rising, wobble on boo
+        t = QTransform(); t.translate(s.pos.x(), s.pos.y() + bob); t.rotate(tilt); t.scale(1 - st * .6, 1 + st)
+        t.translate(-z / 2, -z * .55); t.scale(z, z * 1.1)
+        shadow = QTransform(); shadow.translate(-z * .04, z * .05); p.setOpacity(s.alpha * .35); p.fillPath(shadow.map(t.map(GP)), QColor(0, 0, 0))
+        p.setOpacity(s.alpha)
+        aim = s.ptr if s.aim is not None and now - s.moved < 2.6 else s.pos + s.vel * .3
+        d = aim - s.pos; n = max(1.0, QLineF(QPointF(0, 0), d).length())
+        mascot(p, t, (d.x() / n * min(1, n / 120), d.y() / n * min(1, n / 120)), s.boo)
     def backdrop(s):
         """The dark cover and its soft light, drawn once per size."""
         key = (s.width(), s.height(), s.win.isMaximized())
@@ -1359,6 +1569,7 @@ class Hello(Overlay):
             x = g["x"] * W + math.sin(e * g["sw"] + g["ph"] * 6) * 26 * d - s.m.x() * 40 * d
             y = H + w - k * (H + w * 2.4) - s.m.y() * 24 * d
             p.setOpacity(s.alpha * (.08 + .26 * d) * math.sin(math.pi * k)); p.drawPixmap(QPointF(x - w / 2, y), sprite(w))
+        s.draw_mascot(p, e)
         p.setOpacity(s.alpha)
         k2 = ease((time.monotonic() - s.t1) / .7) if s.stage else 0.0      # step two: the word shrinks up out of the way
         i = int(e // s.CYCLE) % len(s.WORDS); le = e % s.CYCLE                  # the word being written right now
@@ -1389,10 +1600,10 @@ class Sheet(Overlay):
     """Every keyboard shortcut and gesture on one page."""
     def __init__(s, win):
         super().__init__(win)
-        v = QVBoxLayout(s); v.setContentsMargins(46, 30, 46, 26); v.setSpacing(8)
+        v = QVBoxLayout(s); v.setContentsMargins(48, 32, 48, 32); v.setSpacing(8)
         top = QHBoxLayout(); top.addWidget(L("Shortcuts and gestures", "h2", False)); top.addStretch()
         x = QPushButton(tr("Close  ·  Esc")); x.setCursor(Qt.PointingHandCursor); x.clicked.connect(s.close_); top.addWidget(x); v.addLayout(top)
-        g = QGridLayout(); g.setHorizontalSpacing(14); g.setVerticalSpacing(6); v.addLayout(g); v.addStretch()
+        g = QGridLayout(); g.setHorizontalSpacing(16); g.setVerticalSpacing(8); v.addLayout(g); v.addStretch()
         for c in (1, 3, 5): g.setColumnStretch(c, 1); g.setColumnMinimumWidth(c, 150)
         for c in (2, 4): g.setColumnMinimumWidth(c, 140)
         for col, (title, rows) in enumerate((SHORTCUTS[0], SHORTCUTS[1])):  # three columns of keys and what they do
@@ -1529,9 +1740,9 @@ class Win(QMainWindow):
         if s.pin: fl |= Qt.WindowStaysOnTopHint
         s.setWindowFlags(fl); s.setAttribute(Qt.WA_TranslucentBackground); s.resize(1160, s.full_h); s.setMinimumSize(s.MIN_W, s.MIN_H)
         s.fr = Frame(s); s.setCentralWidget(s.fr)
-        s.lay = QVBoxLayout(s.fr); s.lay.setContentsMargins(6, 6, 6, 6); s.lay.setSpacing(0); s.bar = s.st = None; s.scale = 1.0
+        s.lay = QVBoxLayout(s.fr); s.lay.setContentsMargins(8, 8, 8, 8); s.lay.setSpacing(0); s.bar = s.st = None; s.scale = 1.0
         s.build()
-        s.tl = QFrame(s.fr); s.tl.setObjectName("toast"); s.tl.setAttribute(Qt.WA_StyledBackground); s.tl.setMinimumHeight(42); th = QHBoxLayout(s.tl); th.setContentsMargins(18, 7, 8, 7); th.setSpacing(10)
+        s.tl = QFrame(s.fr); s.tl.setObjectName("toast"); s.tl.setAttribute(Qt.WA_StyledBackground); s.tl.setMinimumHeight(42); th = QHBoxLayout(s.tl); th.setContentsMargins(18, 7, 8, 7); th.setSpacing(8)
         s.tlt = QLabel(); s.tlt.setObjectName("toastt"); s.tlb = QPushButton(tr("Undo")); s.tlb.setObjectName("toastb"); s.tlb.setCursor(Qt.PointingHandCursor)
         s.tlb.clicked.connect(s.undo); th.addWidget(s.tlt); th.addWidget(s.tlb); s.tl.hide(); s.undo_buf = None
         s.tlh = QTimer(s); s.tlh.setSingleShot(True); s.tlh.timeout.connect(s.tl.hide)
@@ -1642,6 +1853,10 @@ class Win(QMainWindow):
                 if c["id"] in m: c["topic"] = m[c["id"]]
             save_cards(s.cards); s.pages[2].blobs.clear(); s.toast(tr("Sorted into {n} topics", n=len(set(m.values())))); s.go(2)
         s._rg.ok.connect(done); s._rg.fail.connect(lambda e: s.toast("The AI couldn't sort them. Try again later")); s._rg.start()
+    def seen(s, i):
+        """Count a review (flipped to the answer, or opened), for 'Least reviewed'."""
+        c = next((c for c in s.cards if c["id"] == i), None)
+        if c: c["seen"] = c.get("seen", 0) + 1; c["last"] = time.time(); s.pages[2].blobs.pop(i, None); save_cards(s.cards)
     def set_cat(s, i, name):
         c = next((c for c in s.cards if c["id"] == i), None)
         if not c: return
@@ -1810,10 +2025,10 @@ def selftest(wav, out):
 def cardtest(out):
     """Used by the build: make a card with the built-in AI, so CI proves it works inside the .exe."""
     said = "Photosynthesis is how plants turn sunlight, water and carbon dioxide into sugar and oxygen."
-    t0 = time.time(); o = parse(ask_local(said), said)
+    t0 = time.time(); cs = make_cards(said); o = {k: v for k, v in cs[0].items() if k != "by"}; o["by"] = cs[0].get("by"); t1 = time.time() - t0
     try: b = read_broker(ask_local(said, BROKER, BSCHEMA, 500), said)["action"]
     except Exception as e: b = f"error: {e}"
-    Path(out).write_text(json.dumps({**o, "broker": b, "seconds": round(time.time() - t0, 1)}, ensure_ascii=False), encoding="utf-8")
+    Path(out).write_text(json.dumps({**o, "broker": b, "card_seconds": round(t1, 1), "seconds": round(time.time() - t0, 1)}, ensure_ascii=False), encoding="utf-8")
 
 if __name__ == "__main__":
     for flag, n, fn in (("--selftest", 4, selftest), ("--cardtest", 3, cardtest)):   # build checks: never show an error dialog
