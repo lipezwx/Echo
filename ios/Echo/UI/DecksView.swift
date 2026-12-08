@@ -120,7 +120,7 @@ struct DeckFace: ButtonStyle {
                     .scaleEffect(pressed ? 1.12 : 1)
                     .padding(.top, 34)
                 Spacer(minLength: 4)
-                Text(isAll ? tr("All cards") : tr(name)).font(.headline.weight(.bold)).foregroundStyle(fg).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 14)
+                Text(isAll ? tr("All cards") : tr(name)).font(.headline.weight(.bold)).foregroundStyle(fg).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 34)
                 Text(cardCount(count)).font(.caption).foregroundStyle(fg.opacity(0.6)).padding(.bottom, 26)
             }
             corner(fg).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
