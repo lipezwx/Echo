@@ -127,7 +127,7 @@ jobs:
         shell: bash
         run: |
           cat card.json
-          python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); sys.exit(0 if c.get('title') and len(c.get('questions',[]))==3 and c.get('broker')=='cards' else 1)"
+          python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); ok=c.get('by')=='local' and not c.get('simple') and len(c.get('questions',[]))==3 and c.get('broker')=='delete'; print('AI card OK in', c.get('card_seconds'), 's' if ok else 'FAILED'); sys.exit(0 if ok else 1)"
 
       - name: Read version from echo.py
         id: ver

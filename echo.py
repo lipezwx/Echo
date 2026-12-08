@@ -227,6 +227,7 @@ def local_llm():
             from llama_cpp import Llama
             cores = os.cpu_count() or 4
             kw = dict(model_path=str(local_file() or fetch_local()), n_ctx=3072, n_batch=512, verbose=False, use_mmap=True,
+                      chat_format="chatml" if "qwen" in LOCAL_MODEL[2].lower() else None,   # Qwen's own plain format: no template surprises
                       n_threads=max(2, min(12, cores // 2 if cores > 4 else cores)), n_threads_batch=max(2, min(16, cores)))
             try:                                                           # guesses ahead from text it has seen; every guess is checked,
                 from llama_cpp.llama_speculative import LlamaPromptLookupDecoding   # so the answer is exactly the same, only sooner
@@ -2368,12 +2369,27 @@ def selftest(wav, out):
     Path(out).write_text(transcribe(a), encoding="utf-8")
 
 def cardtest(out):
-    """Used by the build: make a card with the built-in AI, so CI proves it works inside the .exe."""
+    """Used by the build: make a card with the built-in AI inside the packaged app, and time it.
+    Writes what happened, including any error and the end of the log, so a failure is easy to read."""
+    import traceback
     said = "Photosynthesis is how plants turn sunlight, water and carbon dioxide into sugar and oxygen."
-    t0 = time.time(); cs = make_cards(said); o = {k: v for k, v in cs[0].items() if k != "by"}; o["by"] = cs[0].get("by"); t1 = time.time() - t0
-    try: b = read_broker(ask_local(said, BROKER, BSCHEMA, 500), said)["action"]
-    except Exception as e: b = f"error: {e}"
-    Path(out).write_text(json.dumps({**o, "broker": b, "card_seconds": round(t1, 1), "seconds": round(time.time() - t0, 1)}, ensure_ascii=False), encoding="utf-8")
+    res, errs = {}, []
+    t0 = time.time()
+    try: prime_local()
+    except Exception: errs.append("prime: " + traceback.format_exc()[-1500:])
+    res["load_seconds"] = round(time.time() - t0, 1)
+    t1 = time.time()
+    try: raw = ask_local(said, cards_sys(), MULTI, 1040); res["raw"] = raw[:1500]
+    except Exception: errs.append("ask: " + traceback.format_exc()[-1500:])
+    res["raw_seconds"] = round(time.time() - t1, 1)
+    t2 = time.time(); cs = make_cards(said); res["card_seconds"] = round(time.time() - t2, 1)
+    res.update({k: v for k, v in cs[0].items()}); res["n_cards"] = len(cs)
+    try: res["broker"] = read_broker(ask_local("Delete my card about black holes", tune(BROKER), BSCHEMA, 500), "")["action"]
+    except Exception: errs.append("broker: " + traceback.format_exc()[-1500:])
+    try: res["log"] = (DATA / "echo.log").read_text(encoding="utf-8")[-2000:]
+    except OSError: res["log"] = ""
+    res["errors"] = errs
+    Path(out).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
 
 if __name__ == "__main__":
     for flag, n, fn in (("--selftest", 4, selftest), ("--cardtest", 3, cardtest)):   # build checks: never show an error dialog
