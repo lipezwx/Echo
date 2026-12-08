@@ -34,14 +34,6 @@ jobs:
           xcodegen generate
           xcodebuild -version
 
-      - name: Build for the simulator
-        run: |
-          set -o pipefail
-          xcodebuild -project Echo.xcodeproj -scheme Echo -configuration Debug \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD" || true
-          test -d build/Build/Products/Debug-iphonesimulator/Echo.app || { grep -B2 -A6 "error:" sim.log | head -200; exit 1; }
-
       - name: Pick a small and a large iPhone
         run: |
           python3 - <<'E' >> "$GITHUB_ENV"
@@ -57,6 +49,19 @@ jobs:
           print(f"BIG_NAME={big['name']}"); print(f"SMALL_NAME={small['name']}")
           E
 
+      - name: Start both simulators while the app builds
+        run: |
+          xcrun simctl boot "$SMALL" || true
+          xcrun simctl boot "$BIG" || true
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Echo.xcodeproj -scheme Echo -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD" || true
+          grep -q "BUILD SUCCEEDED" sim.log || { grep -A4 "error:" sim.log | head -200; exit 1; }
+
       - name: Screenshots of every screen, on both phones
         run: |
           mkdir -p shots
@@ -64,8 +69,7 @@ jobs:
           ID=io.github.lipezwx.echo
           for pair in "small:$SMALL" "big:$BIG"; do
             name=${pair%%:*}; U=${pair#*:}
-            xcrun simctl boot "$U" || true
-            xcrun simctl bootstatus "$U" -b
+            xcrun simctl bootstatus "$U" -b >/dev/null
             xcrun simctl status_bar "$U" override --time 9:41 --batteryState charged --batteryLevel 100 || true
             xcrun simctl install "$U" "$APP"
             shot() { xcrun simctl launch --terminate-running-process "$U" $ID "$@" >/dev/null; sleep "$WAIT"; xcrun simctl io "$U" screenshot "shots/$name-$TAG.png" >/dev/null; }
@@ -86,7 +90,7 @@ jobs:
           xcodebuild -project Echo.xcodeproj -scheme Echo -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee dev.log | grep -E "error:|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/Echo.app || { grep -B2 -A6 "error:" dev.log | head -200; exit 1; }
+          grep -q "BUILD SUCCEEDED" dev.log || { grep -A4 "error:" dev.log | head -200; exit 1; }
           rm -rf Payload && mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Echo.app Payload/
           zip -qry echo-ios-unsigned.ipa Payload
           ls -la echo-ios-unsigned.ipa

@@ -17,7 +17,7 @@ enum Ink {
 
 /// The 8-point grid everything sits on.
 enum Grid {
-    static let x1: CGFloat = 8, x2: CGFloat = 16, x3: CGFloat = 24, x4: CGFloat = 32, x6: CGFloat = 48
+    static let x1: CGFloat = 8, x2: CGFloat = 16, x3: CGFloat = 24, x4: CGFloat = 32, x5: CGFloat = 40, x6: CGFloat = 48
     static let radius: CGFloat = 20
 }
 
