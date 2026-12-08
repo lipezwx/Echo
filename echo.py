@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QSizePolicy, QApplication, QMainWindow, QWidget, 
     QSystemTrayIcon, QGraphicsOpacityEffect)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: near-black greys with bright text, high contrast and easy to read ----------
@@ -297,11 +297,116 @@ def ask_lmstudio(text, sys_=SYS, schema=SCHEMA, tokens=700):
     r = urllib.request.Request(AGENT_APPS["lmstudio"][1] + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
     return json.load(LOCALNET.open(r, timeout=180))["choices"][0]["message"]["content"]
 
-ASK = {"ollama": ask_ollama, "lmstudio": ask_lmstudio}
+# ---------- your AI subscription: Claude, ChatGPT or Gemini ----------
+# Pro / Plus / Gemini plans don't come with API keys, but each company's own app (Claude Code, Codex, Gemini CLI)
+# signs in with your subscription account. Echo talks to that app. Without it, an API key works too.
+CLOUD = {   # key: (name, app command, sign-in command, install page, API key page)
+    "claude": ("Claude", "claude", "claude", "https://claude.com/claude-code", "https://console.anthropic.com/settings/keys"),
+    "chatgpt": ("ChatGPT", "codex", "codex login", "https://developers.openai.com/codex/cli", "https://platform.openai.com/api-keys"),
+    "gemini": ("Gemini", "gemini", "gemini", "https://geminicli.com", "https://aistudio.google.com/apikey")}
+NOWIN = 0x08000000 if os.name == "nt" else 0                              # no console window flashing on Windows
+
+def app_dirs():
+    """Where these apps usually live; a desktop app doesn't always get the same PATH as a terminal."""
+    h = Path.home(); ds = [h / ".local/bin", h / ".claude/local", h / ".npm-global/bin", h / ".bun/bin", h / ".volta/bin", h / ".cargo/bin",
+                           Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")]
+    if os.name == "nt": ds += [Path(os.environ.get("APPDATA", "")) / "npm", h / "AppData/Local/Programs/claude", h / ".claude/local"]
+    return [str(d) for d in ds if d.is_dir()]
+def app_env():
+    e = dict(os.environ); e["PATH"] = os.pathsep.join([e.get("PATH", "")] + app_dirs()); e.pop("CLAUDECODE", None); return e
+def find_app(cmd): return shutil.which(cmd, path=app_env()["PATH"])
+
+def run_app(key, prompt, timeout=180):
+    """Ask the provider's own app (signed in with your subscription). The whole request goes in on stdin."""
+    import subprocess, tempfile
+    exe = find_app(CLOUD[key][1])
+    if not exe: raise RuntimeError(f"{CLOUD[key][1]} isn't installed")
+    with tempfile.TemporaryDirectory() as tmp:                             # an empty folder: nothing of yours to read
+        out = Path(tmp) / "answer.txt"
+        args = {"claude": ["-p", "--output-format", "json", "--max-turns", "1"],
+                "chatgpt": ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "-o", str(out), "-"],
+                "gemini": ["-p", "Follow the instructions in the input exactly.", "--output-format", "json"]}[key]
+        cmd = ([os.environ.get("COMSPEC", "cmd"), "/c", exe] if exe.lower().endswith((".cmd", ".bat")) else [exe]) + args
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=timeout, cwd=tmp,
+                           env=app_env(), creationflags=NOWIN)
+        if key == "chatgpt": txt = out.read_text(encoding="utf-8") if out.exists() else r.stdout
+        else:
+            try: d = json.loads(r.stdout); txt = d.get("result") if key == "claude" else d.get("response")
+            except Exception: txt = None
+        if r.returncode != 0 or not txt: raise RuntimeError((r.stderr or r.stdout or "no answer").strip()[-300:])
+        return txt
+
+def http_json(url, body=None, headers=None, timeout=90):
+    r = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json", **(headers or {})})
+    return json.load(urllib.request.urlopen(r, timeout=timeout))
+
+def key_models(key, k):
+    """The models this API key can use, best for flashcards first."""
+    if key == "claude":
+        ids = [m["id"] for m in http_json("https://api.anthropic.com/v1/models", headers={"x-api-key": k, "anthropic-version": "2023-06-01"}, timeout=20)["data"]]
+        return sorted(ids, key=lambda m: ("sonnet" not in m, "haiku" not in m))       # newest first already; Sonnet, then Haiku
+    if key == "chatgpt":
+        ids = [m["id"] for m in http_json("https://api.openai.com/v1/models", headers={"Authorization": "Bearer " + k}, timeout=20)["data"]]
+        ids = [m for m in ids if re.match(r"gpt-\d", m) and not re.search(r"audio|realtime|transcribe|tts|image|search|instruct|codex|nano|\d{4}-\d\d-\d\d", m)]
+        ver = lambda m: tuple(float(x) for x in re.findall(r"\d+(?:\.\d+)?", m)[:1] or [0])
+        return sorted(ids, key=lambda m: (ver(m), "mini" in m), reverse=True)
+    ms = http_json(f"https://generativelanguage.googleapis.com/v1beta/models?key={k}", timeout=20)["models"]
+    ids = [m["name"].split("/")[-1] for m in ms if "generateContent" in m.get("supportedGenerationMethods", []) and "gemini" in m["name"]]
+    ids = [m for m in ids if not re.search(r"tts|image|embedding|live|audio|exp", m)]
+    ver = lambda m: float((re.findall(r"gemini-(\d+(?:\.\d+)?)", m) or ["0"])[0])
+    return sorted(ids, key=lambda m: (ver(m), "flash" in m and "lite" not in m, "preview" not in m), reverse=True)
+
+def ask_key(key, sys_, text, tokens):
+    k, m = str(cfg(f"{key}_key")), str(cfg(f"{key}_model"))
+    if key == "claude":
+        d = http_json("https://api.anthropic.com/v1/messages", {"model": m, "max_tokens": tokens * 2, "system": sys_, "messages": [{"role": "user", "content": text}]},
+                      {"x-api-key": k, "anthropic-version": "2023-06-01"})
+        return "".join(b.get("text", "") for b in d["content"])
+    if key == "chatgpt":
+        d = http_json("https://api.openai.com/v1/chat/completions", {"model": m, "max_completion_tokens": tokens * 4, "response_format": {"type": "json_object"},
+                      "messages": [{"role": "system", "content": sys_}, {"role": "user", "content": text}]}, {"Authorization": "Bearer " + k})
+        return d["choices"][0]["message"]["content"]
+    d = http_json(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={k}",
+                  {"systemInstruction": {"parts": [{"text": sys_}]}, "contents": [{"role": "user", "parts": [{"text": text}]}],
+                   "generationConfig": {"responseMimeType": "application/json", "temperature": .2}})
+    return "".join(p_.get("text", "") for p_ in d["candidates"][0]["content"]["parts"])
+
+def cloud_asker(key):
+    def ask(text, sys_=SYS, schema=SCHEMA, tokens=700):
+        if cfg(f"{key}_via") == "key": return ask_key(key, sys_, text, tokens)
+        return run_app(key, f"{sys_}\n\nReply with the JSON only.\n\nThe user said:\n{text}")
+    return ask
+
+def connect_cloud(key, api_key=""):
+    """One step: with a key, check it and pick the best model; otherwise make sure the signed-in app answers."""
+    if api_key:
+        ms = key_models(key, api_key.strip())
+        if not ms: raise RuntimeError("no models for this key")
+        S.setValue(f"{key}_key", api_key.strip()); S.setValue(f"{key}_model", ms[0]); S.setValue(f"{key}_via", "key"); return f"{CLOUD[key][0]} · {ms[0]}"
+    if not find_app(CLOUD[key][1]): raise FileNotFoundError(CLOUD[key][1])
+    ans = run_app(key, 'Reply with exactly this JSON and nothing else: {"ok": true}', timeout=120)
+    if "ok" not in ans: raise RuntimeError(ans[:200])
+    S.setValue(f"{key}_via", "app"); return CLOUD[key][0]
+
+def open_sign_in(key):
+    """Open a terminal running the app's own sign-in, which then opens your browser to sign in with your subscription."""
+    import subprocess, shlex
+    parts = CLOUD[key][2].split(); exe = find_app(parts[0]) or parts[0]
+    if os.name == "nt":
+        subprocess.Popen(f'start "Echo sign-in" cmd /k ""{exe}" {" ".join(parts[1:])}"', shell=True, env=app_env()); return True
+    line = " ".join([shlex.quote(exe)] + parts[1:])
+    if sys.platform == "darwin":
+        subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{line}"', "-e", 'tell application "Terminal" to activate']); return True
+    for term in (["x-terminal-emulator", "-e"], ["gnome-terminal", "--"], ["konsole", "-e"], ["xfce4-terminal", "-x"], ["xterm", "-e"]):
+        if shutil.which(term[0]): subprocess.Popen(term + ["sh", "-c", line + '; exec "${SHELL:-sh}"'], env=app_env()); return True
+    return False
+
+ASK = {"ollama": ask_ollama, "lmstudio": ask_lmstudio, **{k: cloud_asker(k) for k in CLOUD}}
 def engines():
     """Which AIs to try, in order. Automatic: an AI app on this computer if one is running, then the built-in AI."""
     e = cfg("engine", "auto"); out = []
     if e == "nvidia" and cfg("key"): out.append(("nvidia", ask_nvidia))
+    if e in CLOUD and cfg(f"{e}_via"): out.append((e, ASK[e]))
     if e in ("auto", "ollama", "lmstudio"):
         ag = find_agents()
         for k in (("ollama", "lmstudio") if e == "auto" else (e,)):
@@ -309,6 +414,8 @@ def engines():
     return out + [("local", ask_local)]
 
 def engine_name(key):
+    if key in CLOUD:
+        return CLOUD[key][0] + (f" · {cfg(f'{key}_model')}" if cfg(f"{key}_via") == "key" else f" · {tr('your subscription')}")
     return {"local": f"{LOCAL_MODEL[0]} (built-in)", "nvidia": "NVIDIA"}.get(key) or f"{AGENT_APPS[key][0]} · {agent_model(key)}"
 
 MULTI = {"type": "object", "required": ["cards"], "properties": {"cards": {"type": "array", "minItems": 1, "maxItems": 5, "items": SCHEMA}}}
@@ -696,7 +803,7 @@ QScrollArea, #page {{ background:transparent; border:0; }}
 #h2 {{ font-family:{HAND}; font-size:48px; color:{WHITE}; }}
 #over {{ color:{MUT}; font-size:15px; font-weight:600; }}
 #section {{ font-family:{HAND}; color:{WHITE}; font-size:40px; padding-top:8px; }}
-QPushButton#sechead {{ font-family:{HAND}; color:{WHITE}; font-size:40px; font-weight:400; background:transparent; border:0; padding:0 8px 0 0; text-align:left; }}
+QPushButton#sechead {{ font-family:{SANS}; color:{WHITE}; font-size:24px; font-weight:700; background:transparent; border:0; padding:0 8px 0 0; text-align:left; }}
 QPushButton#sechead:hover {{ color:#ffffff; background:transparent; text-decoration:underline; }}
 #label {{ color:{MUT}; font-size:15px; font-weight:600; }}
 #mut {{ color:{MUT}; font-size:16px; }}
@@ -1090,7 +1197,7 @@ class Library(QWidget):
         s.fold.setVisible(sectioned and not s.sel); s.fold.setText(tr("Open all" if s.folded >= set(names) else "Fold all"))
         if sectioned:                                                      # one section per group; click its name to fold it
             for g, k in gs:
-                hb = QPushButton(("▸   " if g in s.folded else "▾   ") + tr(g)); hb.setObjectName("sechead"); hb.setCursor(Qt.PointingHandCursor)
+                hb = QPushButton(("▸  " if g in s.folded else "▾  ") + tr(g)); hb.setObjectName("sechead"); hb.setCursor(Qt.PointingHandCursor)
                 hb.clicked.connect(lambda _=False, g=g: s.toggle_fold(g)); hb.setFocusPolicy(Qt.NoFocus)
                 hd = QHBoxLayout(); hd.setSpacing(16); hd.addWidget(hb); hd.addWidget(L(count(k), "mut", False), 0, Qt.AlignVCenter); hd.addStretch()
                 s.gridcol.v.addLayout(hd)
@@ -1236,6 +1343,50 @@ class Capture(QWidget):
         s.go.setText(tr("Send")); s.tx.setReadOnly(False); s.set_busy(False, "Click to talk")
         if r["action"] != "answer": s.tx.clear()
         s.win.handle(r)
+class CloudRow(QWidget):
+    """One AI subscription: its name, where it stands, and a single Connect button. The key field only shows when it's needed."""
+    def __init__(s, key, setup):
+        super().__init__(); s.key, s.setup = key, setup; name, app, _, install, keypage = CLOUD[key]
+        v = QVBoxLayout(s); v.setContentsMargins(0, 8, 0, 8); v.setSpacing(8)
+        top = QHBoxLayout(); top.setSpacing(16); s.dot = L("●", "dot", False); top.addWidget(s.dot)
+        col = QVBoxLayout(); col.setSpacing(0); col.addWidget(L(name, "body", False)); s.st = L("", "is"); col.addWidget(s.st); top.addLayout(col, 1)
+        s.btn = QPushButton(); s.btn.setCursor(Qt.PointingHandCursor); s.btn.setMinimumWidth(144); s.btn.clicked.connect(s.go); top.addWidget(s.btn)
+        v.addLayout(top)
+        s.more = QWidget(); mv = QGridLayout(s.more); mv.setContentsMargins(32, 0, 0, 0); mv.setHorizontalSpacing(8); mv.setVerticalSpacing(8)
+        s.k = QLineEdit(); s.k.setEchoMode(QLineEdit.Password); s.k.setPlaceholderText(tr("Or paste an API key")); s.k.returnPressed.connect(s.use_key)
+        uk = QPushButton(tr("Use key")); uk.setCursor(Qt.PointingHandCursor); uk.clicked.connect(s.use_key)
+        gk = QPushButton(tr("Get a key")); gk.setObjectName("link"); gk.setCursor(Qt.PointingHandCursor); gk.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(keypage)))
+        gi = QPushButton(tr("Get the app")); gi.setObjectName("link"); gi.setCursor(Qt.PointingHandCursor); gi.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(install)))
+        mv.addWidget(s.k, 0, 0, 1, 3); mv.addWidget(uk, 0, 3); mv.addWidget(gk, 1, 0); mv.addWidget(gi, 1, 1); mv.setColumnStretch(2, 1); s.more.hide(); v.addWidget(s.more); s.show_state()
+    def show_state(s, msg=None):
+        via = cfg(f"{s.key}_via"); on = bool(via); s.dot.setProperty("on", on); repolish(s.dot)
+        s.btn.setObjectName("" if on else "pri"); repolish(s.btn); s.btn.setEnabled(True)
+        s.btn.setText(tr("Disconnect") if on else tr("Connect"))
+        s.st.setText(msg or (tr("Connected · your subscription") if via == "app" else tr("Connected · API key, {m}", m=cfg(f"{s.key}_model")) if via == "key"
+                             else tr("Not connected")))
+    def go(s):
+        if cfg(f"{s.key}_via"):                                            # disconnect
+            for x in ("via", "key", "model"): S.remove(f"{s.key}_{x}")
+            if cfg("engine") == s.key: S.setValue("engine", "auto"); s.setup.engine.setCurrentIndex(s.setup.engine.findData("auto"))
+            s.show_state(); return
+        s.btn.setEnabled(False); s.btn.setText(tr("Connecting…")); s.st.setText(tr("Checking {a} on this computer…", a=CLOUD[s.key][1]))
+        s.job = Job(connect_cloud, s.key); s.job.ok.connect(s.done); s.job.fail.connect(s.failed); s.job.start()
+    def use_key(s):
+        if not s.k.text().strip(): s.k.setFocus(); return
+        s.btn.setEnabled(False); s.st.setText(tr("Checking the key…"))
+        s.job = Job(connect_cloud, s.key, s.k.text()); s.job.ok.connect(s.done); s.job.fail.connect(lambda e: (s.show_state(tr("That key didn't work. Check it and try again."))))
+        s.job.start()
+    def done(s, what):
+        s.more.hide(); s.k.clear(); S.setValue("engine", s.key); s.setup.engine.setCurrentIndex(s.setup.engine.findData(s.key))
+        s.show_state(); s.setup.win.toast(tr("Connected to {n}", n=CLOUD[s.key][0])); s.setup.scan()
+    def failed(s, err):
+        s.more.show()
+        if "isn't installed" in err or "FileNotFound" in err or err.strip() == CLOUD[s.key][1]:
+            s.show_state(tr("{a} isn't on this computer. Paste an API key, or get the app and click Connect again.", a=CLOUD[s.key][1])); return
+        opened = open_sign_in(s.key)                                       # installed but not signed in: open its sign-in
+        s.show_state(tr("Sign in with your {n} account in the window that opened, then click Connect again.", n=CLOUD[s.key][0]) if opened
+                     else tr("Sign in by running “{c}” in a terminal, then click Connect again.", c=CLOUD[s.key][2]))
+
 class Setup(QWidget):
     """Voice and window on the left, smarter cards on the right."""
     def __init__(s, win):
@@ -1275,14 +1426,15 @@ class Setup(QWidget):
         mt.addWidget(L("Motion effects", "body")); mt.addWidget(L("Card flips, page slides and drifting ghosts. Turn off for a calmer, lighter Echo.", "mut"))
         mh.addLayout(mt, 1); mh.addWidget(s.mo, 0, Qt.AlignTop); a.card(gr, mr2, pad=(24, 16, 24, 16))
         a.section("Help")
-        hw = QWidget(); hh = QHBoxLayout(hw); hh.setContentsMargins(0, 0, 0, 0); hh.setSpacing(8)
+        hw = QWidget(); hh = QVBoxLayout(hw); hh.setContentsMargins(0, 0, 0, 0); hh.setSpacing(8)
         for txt, fn in (("Shortcuts and gestures", s.win.help), ("Show the welcome again", s.win.welcome)):
             bt = QPushButton(tr(txt)); bt.setCursor(Qt.PointingHandCursor); bt.clicked.connect(fn); hh.addWidget(bt)
-        hh.addStretch(); a.card(hw, pad=(24, 16, 24, 16))
+        a.card(hw, pad=(24, 16, 24, 16))
         b.section("Smart cards")
         s.engine = QComboBox(); s.engine.addItem(tr("Automatic  ·  the best AI on this computer"), "auto")
         s.engine.addItem(tr("Built-in AI  ·  {m}, works offline", m=LOCAL_MODEL[0]), "local")
         s.engine.addItem("Ollama", "ollama"); s.engine.addItem("LM Studio", "lmstudio")
+        for k_, c_ in CLOUD.items(): s.engine.addItem(tr("{n}  ·  your subscription", n=c_[0]), k_)
         s.engine.addItem(tr("NVIDIA  ·  bigger models, needs a free key"), "nvidia")
         s.engine.setCurrentIndex(max(0, s.engine.findData(cfg("engine", "auto"))))
         s.apps = QWidget(); s.apps.setObjectName("page"); s.appv = QVBoxLayout(s.apps); s.appv.setContentsMargins(0, 8, 0, 0); s.appv.setSpacing(8)
@@ -1310,6 +1462,10 @@ class Setup(QWidget):
         b.card(L("Engine", "label"), s.engine,
                L("Automatic uses Ollama or LM Studio when one is running on this computer (Windows, macOS or Linux), and the built-in AI otherwise. If an AI doesn't answer, the next one steps in.", "mut"),
                s.apps, s.nv, pad=(24, 16, 24, 16))
+        b.section("Your AI subscription")
+        s.clouds = {k: CloudRow(k, s) for k in CLOUD}
+        b.card(L("Use Claude, ChatGPT or Gemini with the plan you already pay for. Click Connect: if the app is on this computer and signed in, "
+                 "that's it. If not, Echo opens the sign-in for you, or you can paste an API key.", "mut"), *s.clouds.values(), pad=(24, 16, 24, 16))
         b.section("Your cards")
         uni = study_mode() == "university"
         s.org = QComboBox(); s.org.addItem(tr("The AI groups them by course" if uni else "The AI groups them by topic"), "auto")

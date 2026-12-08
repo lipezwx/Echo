@@ -53,7 +53,7 @@ Voice and smart cards work right away. The speech model and the AI are included 
 - **Always smart.** A built-in AI (Qwen 2.5) makes every card on your computer, no key or internet needed
 - **My cards.** All your cards as a grid of flashcards that flows to fit the window, in one section per group. Click a card to flip it, double-click or ↗ to open it, right-click to move or delete it. New cards are outlined. Search them all
 - **Grouped your way.** Pick in **Settings, Your cards**: the AI gives every card a topic (*Biology*, *Finance*…) and groups them, or you sort them into your own categories. Move a card from its right-click menu or the Category box on the open card. Your own categories always win. **Sort all my cards with AI now** groups older cards too
-- **Handwriting and a calm grid.** Titles, greetings (*Good morning*) and section names are handwritten; everything else sits on an 8-pixel grid, so spacing is the same everywhere
+- **Handwriting and a calm grid.** Titles and greetings (*Good morning*) are handwritten, while category names and card text stay in clean type; everything else sits on an 8-pixel grid, so spacing is the same everywhere
 - **Organized cards.** Sort My cards by newest, oldest, A to Z, or the ones you've reviewed least. Click a section's name to fold it, or fold them all. Echo counts a review each time you flip to the answer or open a card
 - **Made for any window size.** Maximize Echo (the third window button, double-click the top bar, or F11) and text, cards and the talk button grow with it, while lines stay short enough to read
 - **Smooth, light motion.** Cards turn over when you flip them, pages glide in, messages slide up, ghosts drift by. It's all drawn from images prepared once, so it stays fast even full screen. Turn it off in **Settings, Window, Motion effects**
@@ -87,7 +87,20 @@ Pick the engine in **Settings, Smart cards**. The default, **Automatic**, uses t
 | Automatic | Nothing | The default. Ollama or LM Studio if running, else the built-in AI |
 | Built-in AI, Qwen 2.5 1.5B | Nothing | Runs on your computer, works offline |
 | Ollama / LM Studio | The app running with a model downloaded | Bigger, more reliable local models, still offline and private |
+| Claude / ChatGPT / Gemini | Your subscription (via its app) or an API key | See below |
 | NVIDIA | A free key from [build.nvidia.com](https://build.nvidia.com) | Bigger models: DeepSeek V3.1 (default), Qwen3 Next 80B, Llama 3.3 70B, or type any model name from NVIDIA |
+
+### Your AI subscription: Claude, ChatGPT or Gemini
+
+**Settings, Your AI subscription** has a **Connect** button for each. Paid plans (Claude Pro or Max, ChatGPT Plus or Pro, Google AI Pro or Ultra) don't come with API keys, but each company's own app signs in with your plan, and Echo uses that app:
+
+| Subscription | App Echo uses | Sign-in |
+| --- | --- | --- |
+| Claude | [Claude Code](https://claude.com/claude-code) (`claude`) | Your Claude account |
+| ChatGPT | [Codex CLI](https://developers.openai.com/codex/cli) (`codex`) | Your ChatGPT account |
+| Gemini | [Gemini CLI](https://geminicli.com) (`gemini`) | Your Google account |
+
+If the app is installed and signed in, one click connects it. If it's installed but not signed in, Echo opens its sign-in for you; click Connect again when you're done. If it isn't installed, paste an API key instead and Echo checks it and picks the best model for that key. Echo runs the app in an empty folder with nothing of yours in it, only to write cards. If the subscription can't answer, the built-in AI steps in.
 
 **Faster cards.** When you just say something to remember, Echo skips the "what do you want?" step and makes all its cards in a single AI call, one per topic. The built-in AI reuses its instructions between cards instead of re-reading them, uses all CPU cores to read your words, and stays loaded.
 

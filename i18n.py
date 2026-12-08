@@ -256,3 +256,24 @@ ES.update({"Automatic  ·  the best AI on this computer": "Automático  ·  la m
 
 PT["Click to flip  ·  right-click for more"] = "Clique para virar  ·  botão direito para mais"
 ES["Click to flip  ·  right-click for more"] = "Clic para girar  ·  clic derecho para más"
+
+PT.update({"Your AI subscription": "Sua assinatura de IA", "{n}  ·  your subscription": "{n}  ·  sua assinatura", "your subscription": "sua assinatura",
+  "Use Claude, ChatGPT or Gemini with the plan you already pay for. Click Connect: if the app is on this computer and signed in, that's it. If not, Echo opens the sign-in for you, or you can paste an API key.":
+  "Use o Claude, o ChatGPT ou o Gemini com o plano que você já paga. Clique em Conectar: se o app está neste computador e com login feito, pronto. Se não, o Echo abre o login para você, ou você pode colar uma chave de API.",
+  "Connect": "Conectar", "Disconnect": "Desconectar", "Connecting…": "Conectando…", "Not connected": "Não conectado", "Connected · your subscription": "Conectado · sua assinatura",
+  "Connected · API key, {m}": "Conectado · chave de API, {m}", "Checking {a} on this computer…": "Procurando o {a} neste computador…", "Checking the key…": "Verificando a chave…",
+  "That key didn't work. Check it and try again.": "Essa chave não funcionou. Confira e tente de novo.", "Connected to {n}": "Conectado ao {n}",
+  "{a} isn't on this computer. Paste an API key, or get the app and click Connect again.": "O {a} não está neste computador. Cole uma chave de API, ou instale o app e clique em Conectar de novo.",
+  "Sign in with your {n} account in the window that opened, then click Connect again.": "Entre com sua conta do {n} na janela que abriu e depois clique em Conectar de novo.",
+  "Sign in by running “{c}” in a terminal, then click Connect again.": "Faça login rodando “{c}” num terminal e depois clique em Conectar de novo.",
+  "Or paste an API key": "Ou cole uma chave de API", "Use key": "Usar chave", "Get a key": "Pegar uma chave", "Get the app": "Baixar o app"})
+ES.update({"Your AI subscription": "Tu suscripción de IA", "{n}  ·  your subscription": "{n}  ·  tu suscripción", "your subscription": "tu suscripción",
+  "Use Claude, ChatGPT or Gemini with the plan you already pay for. Click Connect: if the app is on this computer and signed in, that's it. If not, Echo opens the sign-in for you, or you can paste an API key.":
+  "Usa Claude, ChatGPT o Gemini con el plan que ya pagas. Haz clic en Conectar: si la app está en este ordenador y con la sesión iniciada, listo. Si no, Echo abre el inicio de sesión, o puedes pegar una clave de API.",
+  "Connect": "Conectar", "Disconnect": "Desconectar", "Connecting…": "Conectando…", "Not connected": "No conectado", "Connected · your subscription": "Conectado · tu suscripción",
+  "Connected · API key, {m}": "Conectado · clave de API, {m}", "Checking {a} on this computer…": "Buscando {a} en este ordenador…", "Checking the key…": "Comprobando la clave…",
+  "That key didn't work. Check it and try again.": "Esa clave no funcionó. Revísala e inténtalo de nuevo.", "Connected to {n}": "Conectado a {n}",
+  "{a} isn't on this computer. Paste an API key, or get the app and click Connect again.": "{a} no está en este ordenador. Pega una clave de API, o instala la app y haz clic en Conectar otra vez.",
+  "Sign in with your {n} account in the window that opened, then click Connect again.": "Inicia sesión con tu cuenta de {n} en la ventana que se abrió y luego haz clic en Conectar otra vez.",
+  "Sign in by running “{c}” in a terminal, then click Connect again.": "Inicia sesión ejecutando “{c}” en una terminal y luego haz clic en Conectar otra vez.",
+  "Or paste an API key": "O pega una clave de API", "Use key": "Usar clave", "Get a key": "Conseguir una clave", "Get the app": "Conseguir la app"})
