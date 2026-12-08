@@ -9,12 +9,13 @@
 [![Windows](https://img.shields.io/badge/Windows-.exe-f5f5f5?style=for-the-badge&logo=windows&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-windows.exe)
 [![macOS](https://img.shields.io/badge/macOS-.dmg-f5f5f5?style=for-the-badge&logo=apple&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-macos.dmg)
 [![Linux](https://img.shields.io/badge/Linux-.run-f5f5f5?style=for-the-badge&logo=linux&logoColor=0a0a0a&labelColor=f5f5f5)](https://github.com/lipezwx/echo/releases/latest/download/echo-installer-linux.run)
+[![iPhone](https://img.shields.io/badge/iPhone-.ipa-f5f5f5?style=for-the-badge&logo=apple&logoColor=0a0a0a&labelColor=f5f5f5)](#iphone)
 
 ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![PySide6](https://img.shields.io/badge/PySide6-41CD52?style=flat-square&logo=qt&logoColor=white) ![NVIDIA NIM](https://img.shields.io/badge/NVIDIA%20NIM-76B900?style=flat-square&logo=nvidia&logoColor=white) ![Whisper](https://img.shields.io/badge/Whisper-offline%20voice-0a0a0a?style=flat-square) ![Qwen](https://img.shields.io/badge/Qwen3%201.7B-offline%20AI-0a0a0a?style=flat-square)
 
 </div>
 
-Echo is a small desktop app for remembering things. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
+Echo is a small app for remembering things, on your computer and on your iPhone. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
 
 It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, and its ghost flies around the screen. He follows your pointer, leans into his turns, watches where you are, and goes *boo!* when you click him (or press B), puffing out little ghosts. Then you pick two things:
 
@@ -43,6 +44,27 @@ Both can be changed any time in **Settings, You and Echo**.
 Then open Echo, go to **New card** and click the ghost.
 
 Voice and smart cards work right away. The speech model and the AI are included and run on your computer, so nothing you say leaves it and Echo works offline. Each installer is about 1.2 GB because of them.
+
+## iPhone
+
+Echo for iPhone is a native SwiftUI app with the same ghost, the same cards and the same AI choices, made for one hand.
+
+- **Today.** A big card you tap to turn over in 3D, and swipe away for another. Your streak sits next to the greeting, Duolingo style: it grows each day you look at an answer
+- **Talk.** Touch and hold the ghost and talk; let go and the AI does the rest. His mouth opens with your voice and rings pulse around him. Speech is turned into text on the iPhone. You can also type
+- **Cards, as a deck.** Each category is a playing card with its own living ghost. Press one and it lifts and tilts toward your finger; let go and the ghost flies out at you, the screen dims, and that deck's cards are dealt onto the table. Tap a card to flip it, touch and hold to open, move or delete it
+- **Home Screen widget, like Duolingo's.** Today's card in small, medium and large sizes, and on the Lock Screen. Flip it or get another without opening the app, and seeing the answer counts for your streak. After 6 pm, if you haven't looked yet, the ghost on the widget gets a little anxious. Add a daily reminder in **Settings, Daily card**
+- **Welcome.** *hello* writes itself by hand in a few languages while the ghost flies around; drag him with your finger or tap him for a boo. Then pick your language and Personal study or University
+
+**AI on iPhone.** **Automatic** uses Apple Intelligence on the iPhone itself, offline and private (iPhone 15 Pro or newer, iOS 26, with Apple Intelligence turned on). You can also connect Claude, ChatGPT or Gemini: copy an API key from the company's site, then tap **Paste** next to its name in **Settings, Your AI subscription**. Echo checks the key, picks the best model and keeps the key in the Keychain. Pro, Plus and Gemini plans can't be signed into from other iPhone apps, so on iPhone it's the key. Without any AI, Echo makes simple cards from your own words, so it never fails.
+
+**Your cards on both.** **Settings, My cards** imports the `cards.json` from Echo for desktop and exports yours, with the same fields.
+
+**Install.** Apple only lets App Store apps install with one tap, so for now there are two ways:
+
+1. Download **[echo-ios-unsigned.ipa](https://github.com/lipezwx/echo/releases/latest/download/echo-ios-unsigned.ipa)** and install it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your Apple ID
+2. Or build it: on a Mac with Xcode 26, run `cd ios && brew install xcodegen && xcodegen generate && open Echo.xcodeproj`, pick your team under **Signing & Capabilities** for both targets, and press Run
+
+Needs iOS 17 or newer. Apple Intelligence needs iOS 26.
 
 ## What it does
 

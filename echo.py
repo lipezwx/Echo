@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QSizePolicy, QApplication, QMainWindow, QWidget, 
     QSystemTrayIcon, QGraphicsOpacityEffect)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: near-black greys with bright text, high contrast and easy to read ----------
@@ -229,10 +229,8 @@ def local_llm():
             kw = dict(model_path=str(local_file() or fetch_local()), n_ctx=3072, n_batch=512, verbose=False, use_mmap=True,
                       chat_format="chatml" if "qwen" in LOCAL_MODEL[2].lower() else None,   # Qwen's own plain format: no template surprises
                       n_threads=max(2, min(12, cores // 2 if cores > 4 else cores)), n_threads_batch=max(2, min(16, cores)))
-            try:                                                           # guesses ahead from text it has seen; every guess is checked,
-                from llama_cpp.llama_speculative import LlamaPromptLookupDecoding   # so the answer is exactly the same, only sooner
-                kw["draft_model"] = LlamaPromptLookupDecoding(num_pred_tokens=8)
-            except Exception as e: log(f"no prompt lookup: {e}")
+            # No prompt-lookup draft model: in llama-cpp-python it switches on per-token logits without making room for them,
+            # so any answer longer than n_batch tokens crashes ("could not broadcast ... into shape (0,)").
             try: _local = Llama(flash_attn=True, **kw)                        # faster where the CPU build supports it
             except Exception: _local = Llama(**kw)
             try:
@@ -245,11 +243,13 @@ def ask_local(text, sys_=SYS, schema=SCHEMA, tokens=560):
     m = local_llm(); user = text + ("\n/no_think" if "qwen3" in LOCAL_MODEL[2].lower() else "")   # Qwen3: answer directly, no long thinking
     msgs = [{"role": "system", "content": sys_}, {"role": "user", "content": user}]
     with _llock:                                                          # one request at a time on the same model
-        try: r = m.create_chat_completion(messages=msgs, response_format={"type": "json_object", "schema": schema}, temperature=.2, top_p=.9, max_tokens=tokens)
+        ask = lambda: m.create_chat_completion(messages=msgs, response_format={"type": "json_object", "schema": schema},
+                                               temperature=.2, top_p=.9, max_tokens=tokens)
+        try: r = ask()
         except Exception as e:
-            if getattr(m, "draft_model", None) is None: raise
-            log(f"prompt lookup off: {e}"); m.draft_model = None           # if guessing ahead ever trips up, carry on without it
-            r = m.create_chat_completion(messages=msgs, response_format={"type": "json_object", "schema": schema}, temperature=.2, top_p=.9, max_tokens=tokens)
+            if getattr(m, "cache", None) is None: raise
+            log(f"prompt cache off: {e}"); m.set_cache(None)              # if the saved instructions ever trip it up, carry on without them
+            r = ask()
     return r["choices"][0]["message"]["content"]
 
 def prime_local():

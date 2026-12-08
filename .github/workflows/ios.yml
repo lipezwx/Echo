@@ -1,0 +1,119 @@
+name: Build iOS app
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Newest Xcode (Apple Intelligence needs the iOS 26 SDK)
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+          xcodebuild -version
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Echo.xcodeproj -scheme Echo -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD" || true
+          test -d build/Build/Products/Debug-iphonesimulator/Echo.app || { grep -B2 -A6 "error:" sim.log | head -200; exit 1; }
+
+      - name: Pick a small and a large iPhone
+        run: |
+          python3 - <<'E' >> "$GITHUB_ENV"
+          import json, subprocess, re
+          d = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          def ver(rt): return [int(x) for x in re.findall(r"\d+", rt.split("iOS")[-1])]
+          rts = sorted([k for k in d["devices"] if "iOS" in k], key=ver)
+          phones = [x for x in d["devices"][rts[-1]] if x["name"].startswith("iPhone")]
+          big = next((x for x in phones if "Pro Max" in x["name"]), phones[-1])
+          small = next((x for x in phones if re.search(r"SE|16e|17e|mini", x["name"])), None) \
+                  or next((x for x in phones if not re.search(r"Plus|Max|Pro|Air", x["name"])), phones[0])
+          print(f"BIG={big['udid']}"); print(f"SMALL={small['udid']}")
+          print(f"BIG_NAME={big['name']}"); print(f"SMALL_NAME={small['name']}")
+          E
+
+      - name: Screenshots of every screen, on both phones
+        run: |
+          mkdir -p shots
+          APP=build/Build/Products/Debug-iphonesimulator/Echo.app
+          ID=io.github.lipezwx.echo
+          for pair in "small:$SMALL" "big:$BIG"; do
+            name=${pair%%:*}; U=${pair#*:}
+            xcrun simctl boot "$U" || true
+            xcrun simctl bootstatus "$U" -b
+            xcrun simctl status_bar "$U" override --time 9:41 --batteryState charged --batteryLevel 100 || true
+            xcrun simctl install "$U" "$APP"
+            shot() { xcrun simctl launch --terminate-running-process "$U" $ID "$@" >/dev/null; sleep "$WAIT"; xcrun simctl io "$U" screenshot "shots/$name-$TAG.png" >/dev/null; }
+            WAIT=9 TAG=1-welcome shot -demo -welcome
+            WAIT=6 TAG=2-today shot -demo -tab today
+            WAIT=5 TAG=3-talk shot -demo -tab talk
+            WAIT=5 TAG=4-cards shot -demo -tab cards
+            WAIT=6 TAG=5-deck shot -demo -tab cards -deck
+            WAIT=5 TAG=6-settings shot -demo -tab settings
+            xcrun simctl terminate "$U" $ID || true
+            xcrun simctl shutdown "$U" || true
+          done
+          ls -la shots
+
+      - name: Build for iPhone (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Echo.xcodeproj -scheme Echo -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee dev.log | grep -E "error:|BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/Echo.app || { grep -B2 -A6 "error:" dev.log | head -200; exit 1; }
+          rm -rf Payload && mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Echo.app Payload/
+          zip -qry echo-ios-unsigned.ipa Payload
+          ls -la echo-ios-unsigned.ipa
+
+      - name: Read version
+        id: ver
+        run: echo "v=$(python3 -c "import re;print(re.search(r'VERSION = \"([^\"]+)\"', open('../echo.py').read()).group(1))")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screens
+          path: |
+            ios/shots/*.png
+            ios/sim.log
+            ios/dev.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-ios
+          path: ios/echo-ios-unsigned.ipa
+
+      - name: Attach to the release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Echo ${{ steps.ver.outputs.v }}
+          generate_release_notes: true
+          files: ios/echo-ios-unsigned.ipa

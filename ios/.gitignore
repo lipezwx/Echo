@@ -1,0 +1,9 @@
+build/
+*.xcodeproj/
+DerivedData/
+*.ipa
+.DS_Store
+Echo/Info.plist
+EchoWidget/Info.plist
+Echo/Echo.entitlements
+EchoWidget/EchoWidget.entitlements
