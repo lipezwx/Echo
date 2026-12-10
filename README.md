@@ -15,7 +15,7 @@
 
 </div>
 
-Echo is a small app for remembering things, on your computer and on your iPhone. Click the ghost and talk. An AI listens and decides what to do: it makes one flashcard per topic you mention, finds or opens a card you ask for, or just answers your question. Every day Echo shows you one card, so what you learned sticks.
+Echo is a small app for remembering things, on your computer and on your iPhone. Click the ghost and talk about something you learned, and Echo writes the flashcard: a question on the front, the answer on the back. Each day it brings back the card you're closest to forgetting. Answer it in your head, flip it, and tell Echo whether you knew it. Cards you know come back less and less often, so what you learned sticks.
 
 It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, and its ghost flies around the screen. He follows your pointer, leans into his turns, watches where you are, and goes *boo!* when you click him (or press B), puffing out little ghosts. Then you pick two things:
 
@@ -75,17 +75,17 @@ Needs iOS 17 or newer. Apple Intelligence needs iOS 26.
 
 ## What it does
 
-- **An AI that listens.** What you say goes to an AI agent that works out what you want. Talk about three topics and you get three cards. Say *find my cards about chemistry*, *open the card on black holes*, *delete the mitochondria card* (with Undo right there), *show me today's card*, or ask a question and get a short answer. Without AI, a few clear commands still work by keyword
+- **Talk, and it knows what you mean.** Talk about three topics and you get three cards. Say *find my cards about chemistry*, *open the card on black holes*, *delete the mitochondria card* (with Undo right there) or *let's review*, and it happens at once, with no AI to wait for. Ask a question and Echo answers in a few sentences, with **Keep as a card** under the answer
 - **Talk or type.** Speech is turned into text offline with Whisper, in English, Portuguese, Spanish and more, with a live sound meter while you talk
-- **Smart flashcards.** The AI finds the main topic and makes it the card's title, like *Photosynthesis* or *Compound interest*. Every card has a question, a short answer, why it's true, and three questions that go from remembering to using it. If you get a fact wrong, the card has the right one
-- **One card a day.** Today's card stays the same all day, and you can ask for another
-- **Always smart.** A built-in AI (Qwen3 1.7B) makes every card on your computer, no key or internet needed
+- **Short, clear flashcards.** The AI finds the main topic and makes it the card's title, like *Photosynthesis* or *Compound interest*. Every card has one question and a one-sentence answer, plus a line on why it's true and three short questions to go deeper, which stay hidden until you've answered. If you get a fact wrong, the card has the right one
+- **It remembers for you.** **Today** shows the card you're closest to forgetting. Think of the answer, flip, then **I knew it** (or 2) and it comes back in 2 days, then 4, 8, up to 64; **Not yet** (or 1) and it comes back tomorrow. One card a day is enough; if more are due, keep going or **Skip for now**. Each card in My cards says when it's back
+- **Always smart, no setup.** A built-in AI (Qwen3 1.7B) makes every card on your computer, with no key and no internet. Other AIs are optional
 - **My cards, as a deck.** Each category is a playing card with its own ghost, the number of cards in its corners, and *All cards* drawn as the back of the deck. Each card's ghost is alive: it bobs, blinks, watches your pointer and says boo when you point at its card, which lifts. Click it and the ghost flies out of the card toward you, the room dims as it passes, and that deck's flashcards are dealt onto the table. Inside, click a card to flip it, double-click or ↗ to open it, right-click to move or delete it, and switch categories with the chips. **← Decks** or Esc goes back. Search finds cards across every deck
 - **Grouped your way.** Pick in **Settings, Your cards**: the AI gives every card a topic (*Biology*, *Finance*…) and groups them, or you sort them into your own categories. Move a card from its right-click menu or the Category box on the open card. Your own categories always win. **Sort all my cards with AI now** groups older cards too
 - **Handwriting and a calm grid.** Titles and greetings (*Good morning*) are handwritten, while category names and card text stay in clean type; everything else sits on an 8-pixel grid, so spacing is the same everywhere
-- **Organized cards.** Sort My cards by newest, oldest, A to Z, or the ones you've reviewed least. Click a section's name to fold it, or fold them all. Echo counts a review each time you flip to the answer or open a card
+- **Organized cards.** Sort My cards by newest, oldest, A to Z, or the ones you've reviewed least. Click a section's name to fold it, or fold them all. Echo counts a review each time you answer a card in Today, flip one in My cards, or open it
 - **Made for any window size.** Maximize Echo (the third window button, double-click the top bar, or F11) and text, cards and the talk button grow with it, while lines stay short enough to read
-- **Smooth, light motion.** Cards turn over when you flip them, pages glide in, messages slide up, ghosts drift by. It's all drawn from images prepared once, so it stays fast even full screen. Turn it off in **Settings, Window, Motion effects**
+- **Smooth, light motion.** Cards turn over when you flip them, pages glide in, messages slide up, ghosts drift by. It's all drawn from images prepared once, so it stays fast even full screen. Turn it off in **Settings, Look and feel, Motion effects**
 - **Undo.** Deleting a card shows an **Undo** button (or press Ctrl+Z)
 
 ## Today's card, outside the app
@@ -107,14 +107,13 @@ It works the native way on each system: a startup app entry on Windows, a login 
 - **Stays on top.** The pin keeps Echo above your other windows. Click it to let go
 - **Resize it.** Drag any edge or corner. Echo remembers its size and place for next time
 
-## Smart cards
+## AI
 
-Pick the engine in **Settings, Smart cards**. The default, **Automatic**, uses the best AI on your computer: if [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) is running (both work on Windows, macOS and Linux), Echo picks your strongest model there, such as Qwen3, Qwen 2.5 or Gemma 3 at around 4 to 14B, and otherwise uses its own built-in AI. Settings shows which apps it found and lets you choose the model. The same engine powers the voice agent; turn the agent off in **Settings, Voice, AI decides what to do** to make everything you say a single card.
+The built-in AI does everything out of the box, so there's nothing to choose. **Settings, AI** says which AI is writing your cards; if you want a bigger one, click **Use another AI (optional)**. [Ollama](https://ollama.com) and [LM Studio](https://lmstudio.ai) (Windows, macOS and Linux) run larger models such as Qwen3, Qwen 2.5 or Gemma 3 at around 4 to 14B on your computer, and Settings lists the models it finds. Whichever you pick, every AI gets the same card instructions, so cards look the same.
 
 | Engine | What you need | Notes |
 | --- | --- | --- |
-| Automatic | Nothing | The default. Ollama or LM Studio if running, else the built-in AI |
-| Built-in AI, Qwen3 1.7B | Nothing | Runs on your computer, works offline. Newer and smarter than the Qwen 2.5 it replaces, same size |
+| Built-in AI, Qwen3 1.7B | Nothing | The default. Runs on your computer, private and offline |
 | Ollama / LM Studio | The app running with a model downloaded | Bigger, more reliable local models, still offline and private |
 | Claude / ChatGPT / Gemini | Your subscription (via its app) or an API key | See below |
 | NVIDIA | A free key from [build.nvidia.com](https://build.nvidia.com) | Bigger models: DeepSeek V3.1 (default), Qwen3 Next 80B, Llama 3.3 70B, or type any model name from NVIDIA |
@@ -131,9 +130,9 @@ Pick the engine in **Settings, Smart cards**. The default, **Automatic**, uses t
 
 If the app is installed and signed in, one click connects it. If it's installed but not signed in, Echo opens its sign-in for you; click Connect again when you're done. If it isn't installed, paste an API key instead and Echo checks it and picks the best model for that key. Echo runs the app in an empty folder with nothing of yours in it, only to write cards. If the subscription can't answer, the built-in AI steps in.
 
-**Faster cards, same answers.** When you just say something to remember, Echo skips the "what do you want?" step and makes all its cards in a single AI call, one per topic. The built-in AI answers directly instead of thinking out loud first, reads its instructions once at startup and reuses them, uses all CPU cores to read your words, and guesses ahead by copying text it has already seen, checking every guess, so the answer is exactly the same, only sooner.
+**Fast on a laptop.** Commands like find, open and delete are worked out by rule, so they need no AI. Everything else takes one AI call: all the cards at once, one per topic. Cards are short by design, which is also what makes them quick: the built-in AI writes about half the words it used to. It follows a finished example card in your language, answers directly instead of thinking out loud first, reads its instructions once at startup and reuses them, and uses all CPU cores to read your words. Its output is held to the card's exact shape as it's written, then tidied: an answer that runs long is cut to its first sentences. With ChatGPT's reasoning models Echo asks for light reasoning, which is plenty for a flashcard and much quicker.
 
-Echo never loses a card. If NVIDIA, Ollama or LM Studio doesn't answer, the built-in AI makes it. If that can't run either, Echo makes a simple card from your own words, still titled by its main topic.
+Echo never loses a card. If the AI you picked doesn't answer, the built-in AI makes it. If that can't run either, Echo makes a simple card from your own words, still titled by its main topic.
 
 ## Frosted glass
 
@@ -158,7 +157,8 @@ Press **?** (or click **?** in the top bar) to see all of them in the app. On a 
 | Hold Space | Talk while you hold it, on New card. Or just start typing |
 | Ctrl+Enter | Send what you typed |
 | Space | Flip the card |
-| → or N, and 1 2 3 | Another card, and check an answer, on Today |
+| 1 and 2 | Not yet / I knew it, after you flip a card on Today |
+| → or N | Skip a card for now, on Today |
 | Arrow keys, Enter, Delete | Move between cards, open one, delete it, in My cards |
 | / | Search your cards |
 | Esc | Go back, or stop listening |
