@@ -55,7 +55,7 @@ enum OnDevice {
 struct GenQA {
     @Guide(description: "A question")
     var q: String
-    @Guide(description: "Its answer")
+    @Guide(description: "Its short answer")
     var a: String
 }
 
@@ -66,11 +66,11 @@ struct GenCard {
     var title: String
     @Guide(description: "The broad subject, 1 or 2 words, like Biology or Finance (or the university course)")
     var topic: String
-    @Guide(description: "One clear question about the key idea")
+    @Guide(description: "One clear question about the key idea; the back answers exactly this")
     var front: String
-    @Guide(description: "The answer in 1 or 2 short sentences")
+    @Guide(description: "The answer in one short sentence, at most 20 words")
     var back: String
-    @Guide(description: "Why it is true, explained simply step by step, 80 to 140 words")
+    @Guide(description: "Why it is true, in 1 or 2 short sentences, at most 40 words")
     var reasoning: String
     @Guide(description: "Exactly 3: recall a fact, explain why, use it in a real situation", .count(3))
     var questions: [GenQA]
