@@ -531,14 +531,32 @@ def cards_sys():
 MULTI = {"type": "object", "required": ["topics", "cards"], "properties": {
     "topics": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"}},
     "cards": {"type": "array", "minItems": 1, "maxItems": 5, "items": SCHEMA}}}
+def exactly(n):
+    """A card list held to exactly n cards: a small model can name two topics and then stop after one card."""
+    return {"type": "object", "required": ["cards"], "properties": {"cards": {"type": "array", "minItems": n, "maxItems": n, "items": SCHEMA}}}
+
+def read_cards(raw, text, name):
+    """Every complete card in a reply; a broken one is dropped, not the whole reply."""
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S)
+    o = json.loads(re.search(r"\{.*\}", raw, re.S).group(0)); out = []
+    for c in o.get("cards", [])[:5]:
+        try: out.append({**parse(json.dumps(c, ensure_ascii=False), text), "by": name})
+        except Exception: pass
+    return out, [str(t).strip() for t in o.get("topics", []) if str(t).strip()][:5]
+
 def make_cards(text):
-    """One AI call that may return several cards: one per topic the user talked about. Never fails."""
+    """One AI call that may return several cards: one per topic the user talked about. Never fails.
+    The AI names the topics first; any topic it named but didn't write a card for gets one in a second, shorter call."""
     sys_ = cards_sys()
     for name, ask in engines():
         try:
-            t0 = time.time(); raw = re.sub(r"<think>.*?</think>", "", ask(text, sys_, MULTI, 1400), flags=re.S)
-            items = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))["cards"][:5]
-            out = [{**parse(json.dumps(c, ensure_ascii=False), text), "by": name} for c in items if isinstance(c, dict)]
+            t0 = time.time(); out, topics = read_cards(ask(text, sys_, MULTI, 1400), text, name)
+            words = lambda t: {w for w in re.findall(r"\w+", t.lower()) if len(w) > 2}
+            missing = [t for t in topics if not any(words(t) & words(c["title"] + " " + c["front"]) for c in out)]
+            if out and missing:
+                more, _ = read_cards(ask(f"Write one card for each of these topics, in this order: {'; '.join(missing)}.\n\nThe user said: {text}",
+                                         sys_, exactly(len(missing)), 520 * len(missing)), text, name)
+                out += more
             seen = set(); out = [c for c in out if not (c["title"].lower() in seen or seen.add(c["title"].lower()))]   # no twins
             if out: log(f"{len(out)} card(s) by {name} in {time.time() - t0:.1f}s"); return out
         except Exception as e: log(f"{name} AI failed: {e}")
