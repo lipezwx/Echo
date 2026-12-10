@@ -122,8 +122,8 @@ NV_DEFAULT, NV_BASE = NV_MODELS[0][1], "https://integrate.api.nvidia.com/v1"
 
 # One card spec for every AI, so cards look the same whichever one wrote them. Short on purpose: a flashcard you can answer
 # in your head is the one that sticks, and a small built-in model writes ~300 words of JSON about twice as fast as ~600.
-SYS = ("You write flashcards. The user tells you something they want to remember. Make one flashcard for each clearly different "
-       "topic they talk about, at most 5; usually that is just one. Keep every card short and simple:\n"
+SYS = ("You write flashcards. The user tells you something they want to remember. Make one flashcard for each different topic "
+       "they talk about, at most 5: one topic is one card, two unrelated topics are two cards. Keep every card short and simple:\n"
        "- title: the topic as a short name of 1 to 4 words, like Photosynthesis or Compound interest. Never a sentence or a question.\n"
        "- topic: the broad subject, 1 or 2 words, like Biology, Finance, History or Programming.\n"
        "- front: one clear question about the key idea. The back must answer exactly this question.\n"
@@ -132,28 +132,43 @@ SYS = ("You write flashcards. The user tells you something they want to remember
        "- questions: exactly 3 short questions with short answers: first recall a fact, then explain why, then use it in real life.\n"
        "Use the facts the user gave. Add only well-known facts that help. If the user got a fact wrong, write the correct one. "
        "If you are not sure about something, leave it out. Plain text, no markdown. Reply ONLY with JSON, like this example.")
-EXAMPLE = {   # one finished card per language: small models copy an example far better than they follow word counts
-    "en": ("Compound interest means you earn interest on your interest, so savings grow faster over time.",
-           {"title": "Compound interest", "topic": "Finance", "front": "Why does compound interest grow faster than simple interest?",
+EXAMPLE = {   # finished cards per language, two topics in, two cards out: small models copy an example far better than they follow rules
+    "en": ("Compound interest means you earn interest on your interest, so savings grow faster over time. Also, the Moon's gravity is what causes ocean tides.",
+           [{"title": "Compound interest", "topic": "Finance", "front": "Why does compound interest grow faster than simple interest?",
             "back": "You also earn interest on the interest you already got, not only on what you saved.",
             "reasoning": "Each year the interest joins the balance, so next year's interest is worked out on a bigger amount.",
             "questions": [{"q": "What does compound interest earn interest on?", "a": "Your savings plus the interest already earned."},
                           {"q": "Why does it grow faster over time?", "a": "The amount it is calculated on keeps getting bigger."},
-                          {"q": "Why is it smart to start saving early?", "a": "More years of compounding turn the same savings into more money."}]}),
-    "pt": ("Juros compostos são quando você ganha juros sobre os juros, então a poupança cresce mais rápido com o tempo.",
-           {"title": "Juros compostos", "topic": "Finanças", "front": "Por que os juros compostos crescem mais rápido que os juros simples?",
+                          {"q": "Why is it smart to start saving early?", "a": "More years of compounding turn the same savings into more money."}]},
+            {"title": "Tides", "topic": "Earth science", "front": "What causes ocean tides?", "back": "Mostly the Moon's gravity pulling on Earth's oceans.",
+             "reasoning": "The Moon pulls hardest on the water closest to it, so the ocean bulges toward it as Earth turns.",
+             "questions": [{"q": "Which body causes most of the tides?", "a": "The Moon."},
+                           {"q": "Why does the ocean bulge toward the Moon?", "a": "Its gravity pulls hardest on the nearest water."},
+                           {"q": "Why do tide times change from day to day?", "a": "The Moon rises about 50 minutes later each day."}]}]),
+    "pt": ("Juros compostos são quando você ganha juros sobre os juros, então a poupança cresce mais rápido com o tempo. Além disso, a gravidade da Lua é o que causa as marés.",
+           [{"title": "Juros compostos", "topic": "Finanças", "front": "Por que os juros compostos crescem mais rápido que os juros simples?",
             "back": "Você ganha juros também sobre os juros que já recebeu, não só sobre o que guardou.",
             "reasoning": "Todo ano os juros entram no saldo, então os juros do ano seguinte são calculados sobre um valor maior.",
             "questions": [{"q": "Sobre o que os juros compostos rendem?", "a": "Sobre o dinheiro guardado mais os juros já ganhos."},
                           {"q": "Por que crescem mais rápido com o tempo?", "a": "A base do cálculo fica cada vez maior."},
-                          {"q": "Por que vale a pena começar a poupar cedo?", "a": "Mais anos rendendo transformam a mesma poupança em mais dinheiro."}]}),
-    "es": ("El interés compuesto es cuando ganas intereses sobre tus intereses, así que los ahorros crecen más rápido con el tiempo.",
-           {"title": "Interés compuesto", "topic": "Finanzas", "front": "¿Por qué el interés compuesto crece más rápido que el interés simple?",
+                          {"q": "Por que vale a pena começar a poupar cedo?", "a": "Mais anos rendendo transformam a mesma poupança em mais dinheiro."}]},
+            {"title": "Marés", "topic": "Ciências da Terra", "front": "O que causa as marés do oceano?", "back": "Principalmente a gravidade da Lua puxando os oceanos da Terra.",
+             "reasoning": "A Lua puxa com mais força a água mais próxima dela, então o oceano se eleva na direção dela enquanto a Terra gira.",
+             "questions": [{"q": "Qual astro causa a maior parte das marés?", "a": "A Lua."},
+                           {"q": "Por que o oceano se eleva em direção à Lua?", "a": "A gravidade dela puxa mais forte a água mais próxima."},
+                           {"q": "Por que o horário das marés muda a cada dia?", "a": "A Lua nasce cerca de 50 minutos mais tarde a cada dia."}]}]),
+    "es": ("El interés compuesto es cuando ganas intereses sobre tus intereses, así que los ahorros crecen más rápido con el tiempo. Además, la gravedad de la Luna es lo que causa las mareas.",
+           [{"title": "Interés compuesto", "topic": "Finanzas", "front": "¿Por qué el interés compuesto crece más rápido que el interés simple?",
             "back": "También ganas intereses sobre los intereses que ya recibiste, no solo sobre lo que ahorraste.",
             "reasoning": "Cada año los intereses se suman al saldo, así que los del año siguiente se calculan sobre una cantidad mayor.",
             "questions": [{"q": "¿Sobre qué gana intereses el interés compuesto?", "a": "Sobre tus ahorros más los intereses ya ganados."},
                           {"q": "¿Por qué crece más rápido con el tiempo?", "a": "La base del cálculo es cada vez más grande."},
-                          {"q": "¿Por qué conviene empezar a ahorrar pronto?", "a": "Más años de interés compuesto convierten el mismo ahorro en más dinero."}]})}
+                          {"q": "¿Por qué conviene empezar a ahorrar pronto?", "a": "Más años de interés compuesto convierten el mismo ahorro en más dinero."}]},
+            {"title": "Mareas", "topic": "Ciencias de la Tierra", "front": "¿Qué causa las mareas del océano?", "back": "Sobre todo la gravedad de la Luna tirando de los océanos de la Tierra.",
+             "reasoning": "La Luna atrae con más fuerza el agua más cercana, así que el océano se eleva hacia ella mientras la Tierra gira.",
+             "questions": [{"q": "¿Qué astro causa la mayor parte de las mareas?", "a": "La Luna."},
+                           {"q": "¿Por qué el océano se eleva hacia la Luna?", "a": "Su gravedad atrae más fuerte el agua más cercana."},
+                           {"q": "¿Por qué cambia la hora de las mareas cada día?", "a": "La Luna sale unos 50 minutos más tarde cada día."}]}])}
 SCHEMA = {"type": "object", "required": ["title", "topic", "front", "back", "reasoning", "questions"], "properties": {
     "title": {"type": "string"}, "topic": {"type": "string"}, "front": {"type": "string"}, "back": {"type": "string"}, "reasoning": {"type": "string"},
     "questions": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["q", "a"],
@@ -507,8 +522,8 @@ def engine_name(key):
 
 def cards_sys():
     """The instructions for making cards, with a finished example in your language, for your study mode."""
-    said, card = EXAMPLE.get(ui_lang(), EXAMPLE["en"])
-    return tune(SYS) + f"\n\nExample. The user said: {said}\nYou reply: " + json.dumps({"cards": [card]}, ensure_ascii=False)
+    said, cards = EXAMPLE.get(ui_lang(), EXAMPLE["en"])
+    return tune(SYS) + f"\n\nExample. The user said: {said}\nYou reply: " + json.dumps({"cards": cards}, ensure_ascii=False)
 
 MULTI = {"type": "object", "required": ["cards"], "properties": {"cards": {"type": "array", "minItems": 1, "maxItems": 5, "items": SCHEMA}}}
 def make_cards(text):
