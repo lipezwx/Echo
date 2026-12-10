@@ -123,7 +123,8 @@ NV_DEFAULT, NV_BASE = NV_MODELS[0][1], "https://integrate.api.nvidia.com/v1"
 # One card spec for every AI, so cards look the same whichever one wrote them. Short on purpose: a flashcard you can answer
 # in your head is the one that sticks, and a small built-in model writes ~300 words of JSON about twice as fast as ~600.
 SYS = ("You write flashcards. The user tells you something they want to remember. Make one flashcard for each different topic "
-       "they talk about, at most 5: one topic is one card, two unrelated topics are two cards. Keep every card short and simple:\n"
+       "they talk about, at most 5: one topic is one card, two unrelated topics are two cards. First list the topics in \"topics\", "
+       "then write one card for each. Keep every card short and simple:\n"
        "- title: the topic as a short name of 1 to 4 words, like Photosynthesis or Compound interest. Never a sentence or a question.\n"
        "- topic: the broad subject, 1 or 2 words, like Biology, Finance, History or Programming.\n"
        "- front: one clear question about the key idea. The back must answer exactly this question.\n"
@@ -523,9 +524,13 @@ def engine_name(key):
 def cards_sys():
     """The instructions for making cards, with a finished example in your language, for your study mode."""
     said, cards = EXAMPLE.get(ui_lang(), EXAMPLE["en"])
-    return tune(SYS) + f"\n\nExample. The user said: {said}\nYou reply: " + json.dumps({"cards": cards}, ensure_ascii=False)
+    ex = {"topics": [c["title"] for c in cards], "cards": cards}
+    return tune(SYS) + f"\n\nExample. The user said: {said}\nYou reply: " + json.dumps(ex, ensure_ascii=False)
 
-MULTI = {"type": "object", "required": ["cards"], "properties": {"cards": {"type": "array", "minItems": 1, "maxItems": 5, "items": SCHEMA}}}
+# The topics come first: naming them before writing anything is what gets a small model to make two cards for two things
+MULTI = {"type": "object", "required": ["topics", "cards"], "properties": {
+    "topics": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"}},
+    "cards": {"type": "array", "minItems": 1, "maxItems": 5, "items": SCHEMA}}}
 def make_cards(text):
     """One AI call that may return several cards: one per topic the user talked about. Never fails."""
     sys_ = cards_sys()
