@@ -3,15 +3,16 @@ import Foundation
 /// The same instructions the desktop app gives its AI, so cards come out the same on both.
 enum Prompts {
     static let card = """
-    You are a study coach. The user says something they want to remember. Find the main topic and make a flashcard that teaches it well. \
-    If they talk about several clearly different topics, make one card per topic, at most 5. If the user got a fact wrong, give the correct fact. \
-    Plain text only, no markdown. Reply ONLY with JSON: {"cards": [ one or more of {"title": the main topic as a short name of 1 to 4 words, \
+    You write flashcards. The user tells you something they want to remember. Make one flashcard for each clearly different topic \
+    they talk about, at most 5; usually that is just one. Keep every card short and simple. Use the facts the user gave and add only \
+    well-known facts that help. If the user got a fact wrong, write the correct one. If you are not sure about something, leave it out. \
+    Plain text only, no markdown. Reply ONLY with JSON: {"cards": [ one or more of {"title": the topic as a short name of 1 to 4 words, \
     like "Photosynthesis" or "Compound interest". A name, never a sentence or a question.
-     "topic": the broad subject the card belongs to, 1 or 2 words, like "Biology", "Finance", "History" or "Programming",
-     "front": one clear question about the key idea,
-     "back": the answer in 1 or 2 short sentences,
-     "reasoning": why it is true, explained simply step by step, 80 to 140 words,
-     "questions": exactly 3 items {"q": question, "a": answer}: first recall a fact, then explain why, then use it in a real situation}]}
+     "topic": the broad subject, 1 or 2 words, like "Biology", "Finance", "History" or "Programming",
+     "front": one clear question about the key idea; the back must answer exactly this question,
+     "back": the answer in one short sentence, at most 20 words,
+     "reasoning": why it is true, in 1 or 2 short sentences, at most 40 words,
+     "questions": exactly 3 short items {"q": question, "a": short answer}: first recall a fact, then explain why, then use it in real life}]}
     """
 
     static let broker = """

@@ -280,3 +280,67 @@ ES.update({"Your AI subscription": "Tu suscripción de IA", "{n}  ·  your subsc
 
 PT.update({"All cards": "Todos os cards", "←  Decks": "←  Baralhos", "Pick a deck to see its cards": "Escolha um baralho para ver os cards"})
 ES.update({"All cards": "Todas las tarjetas", "←  Decks": "←  Mazos", "Pick a deck to see its cards": "Elige un mazo para ver sus tarjetas"})
+
+# 2.3: the review loop (Not yet / I knew it), how it works, answers you can keep, a calmer Settings
+PT.update({
+    "{n} cards to review": "{n} cards para revisar", "Skip for now  →": "Pular por agora  →", "Did you know it?": "Você sabia?",
+    "Not yet": "Ainda não", "I knew it": "Eu sabia", "Comes back tomorrow  ·  1": "Volta amanhã  ·  1",
+    "Comes back later and later  ·  2": "Volta cada vez mais tarde  ·  2", "Think first": "Pense primeiro",
+    "Say the answer in your head, then flip the card.": "Responda de cabeça, depois vire o card.", "Go deeper": "Para ir além",
+    "All done": "Tudo feito", "You've seen every card that's due.": "Você viu todos os cards de hoje.",
+    "Each card you know comes back later, so it sticks. Next up: {t}, {w}.": "Cada card que você sabe volta mais tarde, para fixar. O próximo: {t}, {w}.",
+    "Make a new card": "Fazer um card novo", "Practice one more": "Praticar mais um",
+    "Say something you want to remember. Echo turns it into a flashcard, and brings it back just before you'd forget it.":
+        "Fale algo que você quer lembrar. O Echo transforma em flashcard e traz de volta pouco antes de você esquecer.",
+    "How it works": "Como funciona", "today": "hoje", "tomorrow": "amanhã", "in {n} days": "em {n} dias",
+    "New": "Novo", "Back tomorrow": "Volta amanhã", "Back in {n} days": "Volta em {n} dias",
+    "Answer in your head, then click or press Space": "Responda de cabeça, depois clique ou aperte Espaço",
+    "Nice. Back in {n} days": "Boa! Volta em {n} dias", "No problem. It comes back tomorrow": "Tudo bem. Ele volta amanhã",
+    "Say it": "Fale", "Tell Echo something you learned. Talk, or type.": "Conte ao Echo algo que você aprendeu. Falando ou digitando.",
+    "Echo writes the card": "O Echo escreve o card", "A question on the front, the answer on the back.": "Uma pergunta na frente, a resposta atrás.",
+    "Remember it": "Lembre", "Answer in your head, flip the card, and tell Echo if you knew it. What you know comes back less often.":
+        "Responda de cabeça, vire o card e diga ao Echo se você sabia. O que você sabe volta com menos frequência.",
+    "Say what you want to remember, even a few things at once, and Echo writes the flashcards. Ask a question and it answers. Say find, open or delete to work with your cards.":
+        "Fale o que você quer lembrar, até várias coisas de uma vez, e o Echo escreve os flashcards. Faça uma pergunta e ele responde. Diga achar, abrir ou apagar para mexer nos seus cards.",
+    "Keep as a card": "Guardar como card", "Writing the card…": "Escrevendo o card…", "Couldn't make the card. Try again.": "Não deu para fazer o card. Tente de novo.",
+    "I couldn't answer that just now. You can still keep it as a card.": "Não consegui responder agora. Você ainda pode guardar como card.",
+    "Echo writes your cards in your language and listens for it. Voice works offline, right on this computer.":
+        "O Echo escreve seus cards no seu idioma e escuta nele. A voz funciona offline, aqui neste computador.",
+    "Look and feel": "Aparência", "AI": "IA", "Built-in AI  ·  {m}": "IA embutida  ·  {m}",
+    "Runs on this computer: private, works offline, nothing to set up.": "Roda neste computador: privada, funciona offline, nada para configurar.",
+    "Your pick isn't ready yet, so the built-in AI is making your cards.": "Sua escolha ainda não está pronta, então a IA embutida está fazendo seus cards.",
+    "If it doesn't answer, the built-in AI steps in.": "Se ela não responder, a IA embutida assume.",
+    "Hide other AIs  ▴": "Ocultar outras IAs  ▴", "Use another AI (optional)  ▾": "Usar outra IA (opcional)  ▾",
+    "Echo {v}  ·  saved as you go": "Echo {v}  ·  salvo na hora", "Not yet / I knew it": "Ainda não / Eu sabia", "Skip (Today)": "Pular (Hoje)",
+    "Today": "Hoje"})
+ES.update({
+    "{n} cards to review": "{n} tarjetas para repasar", "Skip for now  →": "Saltar por ahora  →", "Did you know it?": "¿Lo sabías?",
+    "Not yet": "Todavía no", "I knew it": "Lo sabía", "Comes back tomorrow  ·  1": "Vuelve mañana  ·  1",
+    "Comes back later and later  ·  2": "Vuelve cada vez más tarde  ·  2", "Think first": "Piensa primero",
+    "Say the answer in your head, then flip the card.": "Responde mentalmente y luego gira la tarjeta.", "Go deeper": "Para ir más allá",
+    "All done": "Todo listo", "You've seen every card that's due.": "Ya viste todas las tarjetas de hoy.",
+    "Each card you know comes back later, so it sticks. Next up: {t}, {w}.": "Cada tarjeta que sabes vuelve más tarde, para que se quede. La próxima: {t}, {w}.",
+    "Make a new card": "Hacer una tarjeta nueva", "Practice one more": "Practicar una más",
+    "Say something you want to remember. Echo turns it into a flashcard, and brings it back just before you'd forget it.":
+        "Di algo que quieras recordar. Echo lo convierte en una tarjeta y te la trae justo antes de que la olvides.",
+    "How it works": "Cómo funciona", "today": "hoy", "tomorrow": "mañana", "in {n} days": "en {n} días",
+    "New": "Nueva", "Back tomorrow": "Vuelve mañana", "Back in {n} days": "Vuelve en {n} días",
+    "Answer in your head, then click or press Space": "Responde mentalmente, luego haz clic o pulsa Espacio",
+    "Nice. Back in {n} days": "¡Bien! Vuelve en {n} días", "No problem. It comes back tomorrow": "Sin problema. Vuelve mañana",
+    "Say it": "Dilo", "Tell Echo something you learned. Talk, or type.": "Cuéntale a Echo algo que aprendiste. Hablando o escribiendo.",
+    "Echo writes the card": "Echo escribe la tarjeta", "A question on the front, the answer on the back.": "Una pregunta delante, la respuesta detrás.",
+    "Remember it": "Recuérdalo", "Answer in your head, flip the card, and tell Echo if you knew it. What you know comes back less often.":
+        "Responde mentalmente, gira la tarjeta y dile a Echo si lo sabías. Lo que sabes vuelve con menos frecuencia.",
+    "Say what you want to remember, even a few things at once, and Echo writes the flashcards. Ask a question and it answers. Say find, open or delete to work with your cards.":
+        "Di lo que quieras recordar, incluso varias cosas a la vez, y Echo escribe las tarjetas. Haz una pregunta y responde. Di buscar, abrir o borrar para usar tus tarjetas.",
+    "Keep as a card": "Guardar como tarjeta", "Writing the card…": "Escribiendo la tarjeta…", "Couldn't make the card. Try again.": "No se pudo hacer la tarjeta. Inténtalo de nuevo.",
+    "I couldn't answer that just now. You can still keep it as a card.": "No pude responder ahora. Aun así puedes guardarlo como tarjeta.",
+    "Echo writes your cards in your language and listens for it. Voice works offline, right on this computer.":
+        "Echo escribe tus tarjetas en tu idioma y lo escucha. La voz funciona sin conexión, en este ordenador.",
+    "Look and feel": "Apariencia", "AI": "IA", "Built-in AI  ·  {m}": "IA integrada  ·  {m}",
+    "Runs on this computer: private, works offline, nothing to set up.": "Funciona en este ordenador: privada, sin conexión, nada que configurar.",
+    "Your pick isn't ready yet, so the built-in AI is making your cards.": "Tu elección aún no está lista, así que la IA integrada hace tus tarjetas.",
+    "If it doesn't answer, the built-in AI steps in.": "Si no responde, la IA integrada toma el relevo.",
+    "Hide other AIs  ▴": "Ocultar otras IA  ▴", "Use another AI (optional)  ▾": "Usar otra IA (opcional)  ▾",
+    "Echo {v}  ·  saved as you go": "Echo {v}  ·  se guarda al momento", "Not yet / I knew it": "Todavía no / Lo sabía", "Skip (Today)": "Saltar (Hoy)",
+    "Today": "Hoy"})
