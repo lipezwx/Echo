@@ -171,7 +171,8 @@ NV_DEFAULT, NV_BASE = NV_MODELS[0][1], "https://integrate.api.nvidia.com/v1"
 # One card spec for every AI, so cards look the same whichever one wrote them. Short on purpose: a flashcard you can answer
 # in your head is the one that sticks. The AI writes the answer before the question: settling the one key fact first is what
 # keeps a small model's question precise (Matuschak's rules for good prompts: focused, precise, effortful, context-free).
-# The three "go deeper" questions are written afterwards, in the background, so a new card shows up in about half the time.
+# The three "go deeper" questions are written afterwards, in the background, so a new card shows up sooner
+# (in the build's tests with the built-in AI: 13% sooner on macOS, 27% on Linux, 46% on Windows).
 SYS = ("You write flashcards. The user tells you something they want to remember. Make one flashcard for each different topic "
        "they talk about, at most 5: one topic is one card, two unrelated topics are two cards. First list the topics in \"topics\", "
        "then write one card for each. A good card asks about one idea, has exactly one right answer, and makes you think instead of guess. "
@@ -3205,8 +3206,9 @@ def cardtest(out):
         res["grade_wrong"] = grade(cs[0], "it is when animals sleep through the winter")
     except Exception: errs.append("grade: " + traceback.format_exc()[-1500:])
     res["grade_seconds"] = round(time.time() - t6, 1)
-    t7 = time.time(); mix = make_cards("I think the wind is what causes ocean tides.")   # a mistake to catch
+    t7 = time.time(); mix = make_cards("Summer is hot because the Earth gets much closer to the Sun in summer.")   # a mistake to catch, unlike the example's
     res["fix"] = mix[0].get("fix", ""); res["fix_back"] = mix[0].get("back", ""); res["fix_seconds"] = round(time.time() - t7, 1)
+    res["fix_on_correct"] = cs[0].get("fix", "")                           # should stay empty: that note was right
     try: res["broker"] = route("Delete my card about black holes", [{"id": "x", "title": "Black holes", "front": "", "source": ""}])["action"]
     except Exception: errs.append("router: " + traceback.format_exc()[-1500:])
     t3 = time.time()
