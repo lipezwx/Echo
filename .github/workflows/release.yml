@@ -152,7 +152,7 @@ jobs:
         shell: bash
         run: |
           cat card.json
-          python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); ok=c.get('by')=='local' and len(c.get('two_topics',[]))>=2 and not c.get('simple') and len(c.get('questions',[]))==3 and c.get('broker')=='delete' and len(c.get('back','').split())<=30 and bool(c.get('answer')); print('AI card OK in', c.get('card_seconds'), 's, answer in', c.get('answer_seconds'), 's, two topics', c.get('two_topics'), 'in', c.get('two_seconds'), 's' if ok else 'FAILED'); sys.exit(0 if ok else 1)"
+          python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); g=(c.get('grade_right') or {}).get('verdict'); b=(c.get('grade_wrong') or {}).get('verdict'); ok=c.get('by')=='local' and len(c.get('two_topics',[]))>=2 and not c.get('simple') and len(c.get('questions',[]))==3 and c.get('broker')=='delete' and len(c.get('back','').split())<=30 and bool(c.get('answer')) and g in ('right','close') and b in ('wrong','close'); print('AI card OK in', c.get('card_seconds'), 's + questions', c.get('questions_seconds'), 's, answer in', c.get('answer_seconds'), 's, grading', g, '/', b, 'in', c.get('grade_seconds'), 's, mix-up fix:', repr(c.get('fix')), 'two topics', c.get('two_topics'), 'in', c.get('two_seconds'), 's' if ok else 'FAILED'); sys.exit(0 if ok else 1)"
 
       - name: Read version from echo.py
         id: ver
