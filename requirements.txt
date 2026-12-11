@@ -3,3 +3,4 @@ faster-whisper>=1.0
 llama-cpp-python>=0.3.2
 numpy
 pyobjc-framework-Cocoa; sys_platform == "darwin"
+pypdf>=4.0        # read the notes in a PDF you drop on New card

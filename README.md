@@ -15,7 +15,7 @@
 
 </div>
 
-Echo is a small app for remembering things, on your computer and on your iPhone. Click the ghost and talk about something you learned, and Echo writes the flashcard: a question on the front, the answer on the back. Each day it brings back the card you're closest to forgetting. Answer it in your head, flip it, and tell Echo whether you knew it. Cards you know come back less and less often, so what you learned sticks.
+Echo is a small app for remembering things, on your computer and on your iPhone. Click the ghost and talk about something you learned, and Echo writes the flashcard: a question on the front, the answer on the back. Each day it brings back the card you're closest to forgetting. Say your answer out loud (or type it) and Echo checks it, then flip the card and tell Echo whether you knew it. Cards you know come back less and less often, so what you learned sticks.
 
 It lives in a deep graphite panel at the bottom of your screen, with big, high-contrast text and buttons and one soft ghost resting behind it. The first time you open it, Echo says *hello* in handwriting, the way a new Mac does, and its ghost flies around the screen. He follows your pointer, leans into his turns, watches where you are, and goes *boo!* when you click him (or press B), puffing out little ghosts. Then you pick two things:
 
@@ -30,6 +30,8 @@ Both can be changed any time in **Settings, You and Echo**.
   <img src="assets/capture.png" width="48%" alt="New card">
   <img src="assets/library.png" width="48%" alt="My cards">
   <img src="assets/settings.png" width="48%" alt="Settings">
+  <img src="assets/checked.png" width="48%" alt="Your answer, checked by Echo">
+  <img src="assets/decks.png" width="48%" alt="Decks with exams, due badges and mastery">
 </p>
 <p align="center"><sub>Screenshots are drawn offscreen over a sample wallpaper, to show the glass.</sub></p>
 
@@ -77,10 +79,14 @@ Needs iOS 17 or newer. Apple Intelligence needs iOS 26.
 
 - **Talk, and it knows what you mean.** Talk about three topics and you get three cards. Say *find my cards about chemistry*, *open the card on black holes*, *delete the mitochondria card* (with Undo right there) or *let's review*, and it happens at once, with no AI to wait for. Ask a question and Echo answers in a few sentences, with **Keep as a card** under the answer
 - **Talk or type.** Speech is turned into text offline with Whisper, in English, Portuguese, Spanish and more, with a live sound meter while you talk
-- **Short, clear flashcards.** The AI finds the main topic and makes it the card's title, like *Photosynthesis* or *Compound interest*. Every card has one question and a one-sentence answer, plus a line on why it's true and three short questions to go deeper, which stay hidden until you've answered. If you get a fact wrong, the card has the right one
-- **It remembers for you.** **Today** shows the card you're closest to forgetting. Think of the answer, flip, then **I knew it** (or 2) and it comes back in 2 days, then 4, 8, up to 64; **Not yet** (or 1) and it comes back tomorrow. One card a day is enough; if more are due, keep going or **Skip for now**. Each card in My cards says when it's back
+- **Short, clear flashcards.** The AI finds the main topic and makes it the card's title, like *Photosynthesis* or *Compound interest*. Every card asks about one idea and has a one-sentence answer, plus a line on why it's true and three short questions to go deeper, which stay hidden until you've answered
+- **It catches mix-ups.** Say something that isn't quite right (*the wind causes the tides*) and the card teaches the right fact, with a **Heads up** note saying what was wrong. Bigger AIs catch more of these than the small built-in one
+- **Say your answer, and Echo checks it.** On **Today**, click the microphone (or press S) and answer out loud, or type it. Echo tells you **You got it**, **Almost** or **Not quite**, with one line on what you missed, and suggests the right button. Saying an answer is what makes it stick (psychologists call it the production effect), and checking it beats guessing whether you knew it
+- **It remembers for you.** **Today** shows the card you're closest to forgetting. Answer, flip, then **I knew it** (or 2) and it comes back in 2 days, then 4, 8, up to 64; **Not yet** (or 1) and it comes back tomorrow. One card a day is enough; if more are due, keep going or **Skip**. Each card in My cards says when it's back
+- **Notes and PDFs.** Paste your class notes, or drop a `.txt`, `.md` or `.pdf` on **New card**, and Echo reads them a passage at a time, a few cards per passage, saving each batch as it goes. Send turns into **Stop** while it works
+- **Exams (University).** Give a course its exam date (right-click its deck, or **Set exam date** inside it) and every card in it comes back by the day before the exam. Today counts down to your next exam
 - **Always smart, no setup.** A built-in AI (Qwen3 1.7B) makes every card on your computer, with no key and no internet. Other AIs are optional
-- **My cards, as a deck.** Each category is a playing card with its own ghost, the number of cards in its corners, and *All cards* drawn as the back of the deck. Each card's ghost is alive: it bobs, blinks, watches your pointer and says boo when you point at its card, which lifts. Click it and the ghost flies out of the card toward you, the room dims as it passes, and that deck's flashcards are dealt onto the table. Inside, click a card to flip it, double-click or ↗ to open it, right-click to move or delete it, and switch categories with the chips. **← Decks** or Esc goes back. Search finds cards across every deck
+- **My cards, as a deck.** Each category is a playing card with its own ghost, the number of cards in its corners, and *All cards* drawn as the back of the deck. Bigger decks sit on a thicker stack. A badge says how many are due today, a thin bar shows how well you know the deck, and a deck you've mastered gets a silver foil edge. Each card's ghost is alive: it bobs, blinks, watches your pointer and says boo when you point at its card, which lifts and tilts toward your pointer, catching the light. Click it and the ghost flies out of the card toward you, the room dims as it passes, and that deck's flashcards are dealt out from where the deck was. Inside, **Study** reviews just that deck on Today; click a card to flip it, double-click or ↗ to open it, right-click to move or delete it, and switch categories with the chips. Right-click a deck to study it, rename it or set its exam date. **← Decks** or Esc goes back. Search finds cards across every deck
 - **Grouped your way.** Pick in **Settings, Your cards**: the AI gives every card a topic (*Biology*, *Finance*…) and groups them, or you sort them into your own categories. Move a card from its right-click menu or the Category box on the open card. Your own categories always win. **Sort all my cards with AI now** groups older cards too
 - **Handwriting and a calm grid.** Titles and greetings (*Good morning*) are handwritten, while category names and card text stay in clean type; everything else sits on an 8-pixel grid, so spacing is the same everywhere
 - **Organized cards.** Sort My cards by newest, oldest, A to Z, or the ones you've reviewed least. Click a section's name to fold it, or fold them all. Echo counts a review each time you answer a card in Today, flip one in My cards, or open it
@@ -102,12 +108,21 @@ It works the native way on each system: a startup app entry on Windows, a login 
 ## The panel
 
 - **Wide and low.** Echo opens at the bottom centre of your screen. Every screen has two sides, so nothing needs a long scroll: the card and its questions, the ghost and your words
-- **Record from anywhere.** The **Record** button in the top strip works on every tab. Press it, talk, press it again
-- **Collapse it.** Click the third dot, or double-click the top strip, and the panel shrinks to just the strip. Click any tab to open it again
+- **A floating dock.** The tabs sit in a glass pill floating at the bottom of the panel, each with its own icon. A bright lens glides to the tab you pick
+- **Record from anywhere.** The round button beside the dock works on every tab: white with a microphone, red with a stop square while it listens (rings swell with your voice), a spinning ring while Echo thinks
+- **Window buttons you can tell apart.** Close is red with ×, minimize amber with −, maximize green with arrows, fold graphite with a chevron, and each says what it does when you point at it
+- **Fold it.** Click the fourth button, or press Ctrl+., and the panel folds down to just its dock. Click any tab to open it again
 - **Stays on top.** The pin keeps Echo above your other windows. Click it to let go
 - **Resize it.** Drag any edge or corner. Echo remembers its size and place for next time
 
 ## AI
+
+### How Echo thinks
+
+- **Answer first, then the question.** The AI decides the one fact worth remembering and writes it as the answer before it writes the question, so the question asks for exactly that answer. The rules come from Andy Matuschak's guide to good prompts: one idea, one right answer, no yes-or-no questions, makes sense on its own
+- **Quicker to a card.** The three *go deeper* questions are written in the background right after the card appears, a card at a time, and pause whenever you're waiting on the AI yourself. In the build's tests with the built-in AI, a card shows up about 30% sooner on Linux and 40% sooner on Windows
+- **Fair checking.** When you answer out loud, clear cases are decided at once without AI (all the key words are there, or you said *I don't know*); otherwise one short AI call decides **right**, **close** or **wrong** and writes one line of feedback. It never calls an answer wrong when most of the key words are in it
+- **Hears your subject's words.** Whisper gets a short glossary of your latest card titles (and the card's topic when you answer), so technical terms come out spelled right, and it skips timestamps it doesn't need, which makes it faster
 
 The built-in AI does everything out of the box, so there's nothing to choose. **Settings, AI** says which AI is writing your cards; if you want a bigger one, click **Use another AI (optional)**. [Ollama](https://ollama.com) and [LM Studio](https://lmstudio.ai) (Windows, macOS and Linux) run larger models such as Qwen3, Qwen 2.5 or Gemma 3 at around 4 to 14B on your computer, and Settings lists the models it finds. Whichever you pick, every AI gets the same card instructions, so cards look the same.
 
@@ -157,6 +172,7 @@ Press **?** (or click **?** in the top bar) to see all of them in the app. On a 
 | Hold Space | Talk while you hold it, on New card. Or just start typing |
 | Ctrl+Enter | Send what you typed |
 | Space | Flip the card |
+| S | Say your answer on Today (S again to stop and check it) |
 | 1 and 2 | Not yet / I knew it, after you flip a card on Today |
 | → or N | Skip a card for now, on Today |
 | Arrow keys, Enter, Delete | Move between cards, open one, delete it, in My cards |
@@ -175,6 +191,7 @@ Press **?** (or click **?** in the top bar) to see all of them in the app. On a 
 | Pinch, or Ctrl+scroll | Bigger or smaller cards in My cards |
 | Mouse back and forward buttons | Close the open card or go to the previous tab, next tab |
 | Double-click the top bar | Maximize or restore |
+| Right-click a deck | Study it, set its exam date, rename it |
 
 ## Run from source
 
