@@ -172,7 +172,7 @@ NV_DEFAULT, NV_BASE = NV_MODELS[0][1], "https://integrate.api.nvidia.com/v1"
 # in your head is the one that sticks. The AI writes the answer before the question: settling the one key fact first is what
 # keeps a small model's question precise (Matuschak's rules for good prompts: focused, precise, effortful, context-free).
 # The three "go deeper" questions are written afterwards, in the background, so a new card shows up sooner
-# (in the build's tests with the built-in AI: 13% sooner on macOS, 27% on Linux, 46% on Windows).
+# (the build's card test times both: about 30% sooner on Linux and 40% on Windows with the built-in AI).
 SYS = ("You write flashcards. The user tells you something they want to remember. Make one flashcard for each different topic "
        "they talk about, at most 5: one topic is one card, two unrelated topics are two cards. First list the topics in \"topics\", "
        "then write one card for each. A good card asks about one idea, has exactly one right answer, and makes you think instead of guess. "
