@@ -14,12 +14,12 @@ from PySide6.QtWidgets import (QSizePolicy, QApplication, QMainWindow, QWidget, 
     QSystemTrayIcon, QGraphicsOpacityEffect, QToolTip, QDialog, QCalendarWidget)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: near-black greys with bright text, high contrast and easy to read ----------
 BG, WHITE, MUT, TX = "#0b0b0c", "#f7f7f7", "#bdbdbd", "#ededed"
-PANEL = (19, 19, 21)                                                      # the window's own grey, a deep graphite
+PANEL = (13, 13, 15)                                                      # the window's own colour: near black, so white reads crisp
 SURF, RAISED, WELL = "#1d1d20", "#2a2a2e", "#0e0e10"                     # cards, things you point at, text boxes
 LINE, LINE2 = "#3a3a3f", "#6a6a70"
 SANS, SERIF = '"Inter","Segoe UI",sans-serif', '"Instrument Serif","Georgia",serif'
@@ -831,8 +831,9 @@ class Job(QThread):
 
 # ---------- ghost drawing + iOS-style app icon ----------
 GP = QPainterPath()
-GP.moveTo(0, 1); GP.lineTo(0, .5); GP.cubicTo(0, .15, .22, 0, .5, 0); GP.cubicTo(.78, 0, 1, .15, 1, .5); GP.lineTo(1, 1)
-for x, y in [(.83, .88), (.67, 1), (.5, .88), (.33, 1), (.17, .88)]: GP.lineTo(x, y)
+GP.moveTo(0, .88); GP.lineTo(0, .48); GP.cubicTo(0, .14, .22, 0, .5, 0); GP.cubicTo(.78, 0, 1, .14, 1, .48); GP.lineTo(1, .88)
+for a_, b_ in ((1, 2 / 3), (2 / 3, 1 / 3), (1 / 3, 0)):                  # the hem: three rounded lobes hanging down, pointed notches between
+    GP.cubicTo(a_, 1.02, b_, 1.02, b_, .88)
 GP.closeSubpath()
 
 def ghost(p, x, y, w, col, eye=None, look=0.0):
@@ -870,10 +871,10 @@ def mascot(p, t, look=(0.0, 0.0), boo=0.0, body=True):
     t maps the ghost's 0..1 box onto the painter. look (-1..1) moves the pupils; boo (0..1) opens the mouth wider."""
     if body:
         fill = QRadialGradient(t.map(QPointF(.32, .2)), QLineF(t.map(QPointF(0, 0)), t.map(QPointF(1, 1))).length() * .85)
-        fill.setColorAt(0, QColor("#ffffff")); fill.setColorAt(.55, QColor("#ececf0")); fill.setColorAt(1, QColor("#a9a9b2"))
+        fill.setColorAt(0, QColor("#ffffff")); fill.setColorAt(.7, QColor("#f7f7f9")); fill.setColorAt(1, QColor("#d6d6dc"))
         p.fillPath(t.map(GP), fill)
     p.save(); p.setTransform(t, True); p.scale(1 / 1000, 1 / 1100); p.setPen(Qt.NoPen)
-    if body: p.setBrush(QColor("#0e0e11"))                                 # without the body, the caller's brush colours the face
+    if body: p.setBrush(QColor("#000000"))                                 # without the body, the caller's brush colours the face
     lx, ly = max(-1, min(1, look[0])) * 34, max(-1, min(1, look[1])) * 30
     for ex, tilt in ((372, 8), (618, -4)):
         p.save(); p.translate(ex + lx, 360 + ly); p.rotate(tilt); p.scale(1 + .06 * boo, 1 + .12 * boo); p.drawPath(pupil_path()); p.restore()
@@ -934,31 +935,38 @@ def blur_behind(win, on=True):
     return False
 
 _SPR = {}
-def sprite(w, eye=(8, 8, 9)):
-    """A ghost drawn once at full screen resolution and reused: much cheaper than drawing the shape every frame."""
-    w = max(6, int(w)); key = (w, eye)
+def sprite(w, eye=(8, 8, 9), line=False):
+    """A ghost drawn once at full screen resolution and reused: much cheaper than drawing the shape every frame.
+    line: just its outline and face, for the ghosts drifting behind the pages (they never muddy text)."""
+    w = max(6, int(w)); key = (w, eye, line)
     if key not in _SPR:
         dpr = max(1.0, QGuiApplication.primaryScreen().devicePixelRatio() if QGuiApplication.primaryScreen() else 1.0)
         pm = QPixmap(int(w * dpr) + 2, int(w * 1.1 * dpr) + 2); pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
-        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); m = QTransform(); m.scale(w, w * 1.1); mascot(p, m); p.end()   # the same face as the icon
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); m = QTransform(); m.translate(1, 1); m.scale(w - 2, (w - 2) * 1.1)
+        if line:
+            p.setPen(QPen(QColor(255, 255, 255), max(1.0, w / 34))); p.setBrush(Qt.NoBrush); p.drawPath(m.map(GP))
+            p.setBrush(QColor(255, 255, 255)); mascot(p, m, body=False)
+        else: mascot(p, m)                                                   # the same face as the icon
+        p.end()
         _SPR[key] = pm
     return _SPR[key]
 
 def big_ghost(h, dpr=1.0):
-    """The big ghost behind everything: a sharp shape at full resolution, lit from the top, with a soft halo and clear eyes."""
-    s = max(8.0, h); w = s / 1.1; W, H = w * 1.5, s * 1.25
+    """The big ghost behind everything, as a crisp line drawing: a fine white outline and its face, nothing grey to sit under text."""
+    s_ = max(8.0, h); w = s_ / 1.1; W, H = w * 1.2, s_ * 1.15
     pm = QPixmap(int(W * dpr), int(H * dpr)); pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
-    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.SmoothPixmapTransform)
-    x, y = w * .25, s * .1; t = QTransform(); t.translate(x, y); t.scale(w, s); body = t.map(GP)
-    k = 8; halo = QPixmap(int(W / k), int(H / k)); halo.fill(Qt.transparent); q = QPainter(halo); q.setRenderHint(QPainter.Antialiasing)
-    q.scale(1 / k, 1 / k); q.fillPath(body, QColor(255, 255, 255, 16)); q.end()   # drawn tiny and stretched: a free blur
-    p.drawPixmap(QRectF(0, 0, W, H), halo, QRectF(halo.rect()))
-    fill = QLinearGradient(0, y, 0, y + s); fill.setColorAt(0, QColor(255, 255, 255, 19)); fill.setColorAt(.7, QColor(255, 255, 255, 7)); fill.setColorAt(1, QColor(255, 255, 255, 1))
-    p.fillPath(body, fill)
-    edge = QLinearGradient(0, y, 0, y + s); edge.setColorAt(0, QColor(255, 255, 255, 60)); edge.setColorAt(1, QColor(255, 255, 255, 0))
-    p.setPen(QPen(QBrush(edge), max(1.2, w * .004))); p.setBrush(Qt.NoBrush); p.drawPath(body)
-    p.setBrush(QColor(*PANEL, 190)); mascot(p, t, body=False)              # the mascot's pie-cut eyes and "boo!"
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    x, y = w * .1, s_ * .05; t = QTransform(); t.translate(x, y); t.scale(w, s_); body = t.map(GP)
+    p.fillPath(body, QColor(*PANEL, 120))                                  # a touch darker inside, so the outline reads as a shape
+    edge = QLinearGradient(0, y, 0, y + s_ * .9); edge.setColorAt(0, QColor(255, 255, 255, 70)); edge.setColorAt(1, QColor(255, 255, 255, 14))
+    p.setPen(QPen(QBrush(edge), max(1.2, w * .0035))); p.setBrush(Qt.NoBrush); p.drawPath(body)
+    p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 34)); mascot(p, t, body=False)   # its pie-cut eyes and "boo!"
     p.end(); return pm
+
+def dots(n=24, a=11):
+    """A tile with one faint dot: a fine, even grid instead of noise."""
+    pm = QPixmap(n, n); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, a)); p.drawEllipse(QPointF(n / 2, n / 2), .9, .9); p.end(); return pm
 
 def grain(n=96, a=14):
     """A tiny tile of noise that gives the glass a little texture."""
@@ -971,10 +979,10 @@ def grain(n=96, a=14):
 class Frame(QWidget):
     """The window itself: frosted tint, grain, a few faint ghosts drifting by, and a hairline edge."""
     def __init__(s, win):
-        super().__init__(); s.win = win; s.t = 0.0; s.cache = None; s.noise = grain()
+        super().__init__(); s.win = win; s.t = 0.0; s.cache = None; s.noise = dots()
         rnd = random.Random(7)
-        s.gh = [dict(x=rnd.random(), y=rnd.random(), w=rnd.choice((36, 56, 90, 140)), sp=rnd.uniform(.25, .6),
-                     ph=rnd.uniform(0, 6.28), a=rnd.randint(16, 30)) for _ in range(5)]
+        s.gh = [dict(x=rnd.random(), y=rnd.random(), w=rnd.choice((22, 30, 40)), sp=rnd.uniform(.25, .6),
+                     ph=rnd.uniform(0, 6.28), a=rnd.randint(22, 34)) for _ in range(3)]
         tm = QTimer(s); tm.timeout.connect(s.tick); tm.start(50)
     def spot(s, g):
         return QRectF(g["x"] * s.width() + math.sin(s.t * g["sp"] + g["ph"]) * 24,
@@ -997,20 +1005,22 @@ class Frame(QWidget):
         pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
         p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); path = s.shape()
         p.fillPath(path, QColor(*PANEL, key[2]))
-        sheen = QLinearGradient(0, 0, 0, s.height() * .7); sheen.setColorAt(0, QColor(255, 255, 255, 9)); sheen.setColorAt(1, QColor(255, 255, 255, 0))
+        sheen = QLinearGradient(0, 0, 0, s.height() * .5); sheen.setColorAt(0, QColor(255, 255, 255, 12)); sheen.setColorAt(1, QColor(255, 255, 255, 0))
         p.fillPath(path, sheen)
+        vig = QRadialGradient(QPointF(s.width() * .45, s.height() * .35), max(s.width(), s.height()) * .75)   # edges fall off to black
+        vig.setColorAt(0, QColor(0, 0, 0, 0)); vig.setColorAt(.7, QColor(0, 0, 0, 0)); vig.setColorAt(1, QColor(0, 0, 0, 70)); p.fillPath(path, vig)
         p.setClipPath(path)
-        bg = big_ghost(min(s.height() * 1.05, s.width() * .42, 780), dpr); bw, bh = bg.width() / dpr, bg.height() / dpr
-        p.drawPixmap(QPointF(s.width() - bw * .82, s.height() - bh * .74), bg)                 # rising from the lower right
+        bg = big_ghost(min(s.height() * .95, s.width() * .36, 720), dpr); bw, bh = bg.width() / dpr, bg.height() / dpr
+        p.drawPixmap(QPointF(s.width() - bw * .86, s.height() - bh * .7), bg)                  # peeking up from the lower right
         p.fillRect(s.rect(), QBrush(s.noise)); p.setClipping(False)
-        p.setPen(QPen(QColor(255, 255, 255, 40), 1)); p.setBrush(Qt.NoBrush); p.drawPath(path)
+        p.setPen(QPen(QColor(255, 255, 255, 56), 1)); p.setBrush(Qt.NoBrush); p.drawPath(path)
         p.end(); s.cache = (key, pm); return pm
     def paintEvent(s, e):
         p = QPainter(s); p.setClipRect(e.rect()); p.drawPixmap(0, 0, s.base())
         p.setRenderHint(QPainter.Antialiasing); p.setClipPath(s.shape()); p.setClipRect(e.rect(), Qt.IntersectClip)
         for g in s.gh:
             r = s.spot(g)
-            if r.intersects(QRectF(e.rect())): p.setOpacity(g["a"] / 255); p.drawPixmap(r.topLeft(), sprite(g["w"], PANEL))
+            if r.intersects(QRectF(e.rect())): p.setOpacity(g["a"] / 255); p.drawPixmap(r.topLeft(), sprite(g["w"], PANEL, line=True))
 
 # ---------- window chrome: window buttons, the floating dock, the record button ----------
 class Lights(QWidget):
@@ -1350,7 +1360,7 @@ def link(t, fn, tip=None):
 
 STEPS = [("Say it", "Tell Echo something you learned. Talk, or type."),
          ("Echo writes the card", "A question on the front, the answer on the back."),
-         ("Remember it", "Answer in your head, flip the card, and tell Echo if you knew it. What you know comes back less often.")]
+         ("Remember it", "Say or type the answer, then flip the card. What you know comes back less often.")]
 def how_it_works(row=False):
     """What a flashcard is and how Echo uses it, in three numbered steps."""
     w = QWidget(); lay = QHBoxLayout(w) if row else QVBoxLayout(w); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(40 if row else 20)

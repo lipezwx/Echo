@@ -24,16 +24,31 @@ It lives in a deep graphite panel at the bottom of your screen, with big, high-c
 
 Both can be changed any time in **Settings, You and Echo**.
 
-<p align="center"><img src="assets/welcome.png" width="49%" alt="Welcome: hello, written by hand"> <img src="assets/welcome-setup.png" width="49%" alt="Pick your language and what you study for"></p>
 <p align="center">
-  <img src="assets/today.png" width="48%" alt="Today">
-  <img src="assets/capture.png" width="48%" alt="New card">
-  <img src="assets/library.png" width="48%" alt="My cards">
-  <img src="assets/settings.png" width="48%" alt="Settings">
-  <img src="assets/checked.png" width="48%" alt="Your answer, checked by Echo">
-  <img src="assets/decks.png" width="48%" alt="Decks with exams, due badges and mastery">
+  <img src="assets/decks.png" width="100%" alt="My cards: each deck is a playing card with its own ghost, a due badge, a mastery bar and an exam countdown">
+  <br><sub><b>My cards.</b> Each deck is a playing card: due today, how well you know it, an exam countdown, and silver foil once it's mastered.</sub>
 </p>
-<p align="center"><sub>Screenshots are drawn offscreen over a sample wallpaper, to show the glass.</sub></p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="assets/today.png" alt="Today: the card you're closest to forgetting, with a box to say or type your answer"><br><sub><b>Today.</b> The card you're closest to forgetting. Say or type your answer before you flip it.</sub></td>
+    <td width="50%" valign="top"><img src="assets/checked.png" alt="Your answer checked: Almost, with what was missing, a Heads up note and why it's true"><br><sub><b>Checked.</b> Echo says how close you were and what you missed, and flags mix-ups under <i>Heads up</i>.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="assets/capture.png" alt="New card: click the ghost and talk, type, paste notes or drop a PDF"><br><sub><b>New card.</b> Talk, type, paste your notes or drop a PDF. One card per topic.</sub></td>
+    <td width="50%" valign="top"><img src="assets/settings.png" alt="Settings: study mode, language, microphone, AI and daily card"><br><sub><b>Settings.</b> Study mode, language, microphone, which AI, and the daily card.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="assets/welcome.png" alt="Welcome: hello written by hand while the ghost flies around"><br><sub><b>Welcome.</b> <i>hello</i> writes itself by hand while the ghost flies around.</sub></td>
+    <td width="50%" valign="top"><img src="assets/welcome-setup.png" alt="Pick your language and Personal study or University"><br><sub><b>Make it yours.</b> Your language, and Personal study or University.</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="assets/folded.png" width="100%" alt="The panel folded down to its dock: window buttons, tabs and the record button">
+  <br><sub><b>Folded.</b> The whole panel folds down to its dock, with the record button beside it.</sub>
+  <br><br><sub>Screenshots are drawn offscreen over a sample wallpaper.</sub>
+</p>
 
 ## Install
 

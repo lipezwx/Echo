@@ -298,8 +298,8 @@ PT.update({
     "Nice. Back in {n} days": "Boa! Volta em {n} dias", "No problem. It comes back tomorrow": "Tudo bem. Ele volta amanhã",
     "Say it": "Fale", "Tell Echo something you learned. Talk, or type.": "Conte ao Echo algo que você aprendeu. Falando ou digitando.",
     "Echo writes the card": "O Echo escreve o card", "A question on the front, the answer on the back.": "Uma pergunta na frente, a resposta atrás.",
-    "Remember it": "Lembre", "Answer in your head, flip the card, and tell Echo if you knew it. What you know comes back less often.":
-        "Responda de cabeça, vire o card e diga ao Echo se você sabia. O que você sabe volta com menos frequência.",
+    "Remember it": "Lembre", "Say or type the answer, then flip the card. What you know comes back less often.":
+        "Fale ou digite a resposta e vire o card. O que você sabe volta com menos frequência.",
     "Say what you want to remember, even a few things at once, and Echo writes the flashcards. Ask a question and it answers. Say find, open or delete to work with your cards.":
         "Fale o que você quer lembrar, até várias coisas de uma vez, e o Echo escreve os flashcards. Faça uma pergunta e ele responde. Diga achar, abrir ou apagar para mexer nos seus cards.",
     "Keep as a card": "Guardar como card", "Writing the card…": "Escrevendo o card…", "Couldn't make the card. Try again.": "Não deu para fazer o card. Tente de novo.",
@@ -329,8 +329,8 @@ ES.update({
     "Nice. Back in {n} days": "¡Bien! Vuelve en {n} días", "No problem. It comes back tomorrow": "Sin problema. Vuelve mañana",
     "Say it": "Dilo", "Tell Echo something you learned. Talk, or type.": "Cuéntale a Echo algo que aprendiste. Hablando o escribiendo.",
     "Echo writes the card": "Echo escribe la tarjeta", "A question on the front, the answer on the back.": "Una pregunta delante, la respuesta detrás.",
-    "Remember it": "Recuérdalo", "Answer in your head, flip the card, and tell Echo if you knew it. What you know comes back less often.":
-        "Responde mentalmente, gira la tarjeta y dile a Echo si lo sabías. Lo que sabes vuelve con menos frecuencia.",
+    "Remember it": "Recuérdalo", "Say or type the answer, then flip the card. What you know comes back less often.":
+        "Di o escribe la respuesta y gira la tarjeta. Lo que sabes vuelve con menos frecuencia.",
     "Say what you want to remember, even a few things at once, and Echo writes the flashcards. Ask a question and it answers. Say find, open or delete to work with your cards.":
         "Di lo que quieras recordar, incluso varias cosas a la vez, y Echo escribe las tarjetas. Haz una pregunta y responde. Di buscar, abrir o borrar para usar tus tarjetas.",
     "Keep as a card": "Guardar como tarjeta", "Writing the card…": "Escribiendo la tarjeta…", "Couldn't make the card. Try again.": "No se pudo hacer la tarjeta. Inténtalo de nuevo.",
