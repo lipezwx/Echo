@@ -120,7 +120,7 @@ It works the native way on each system: a startup app entry on Windows, a login 
 ### How Echo thinks
 
 - **Answer first, then the question.** The AI decides the one fact worth remembering and writes it as the answer before it writes the question, so the question asks for exactly that answer. The rules come from Andy Matuschak's guide to good prompts: one idea, one right answer, no yes-or-no questions, makes sense on its own
-- **Twice as quick to a card.** The three *go deeper* questions are written in the background right after the card appears, a card at a time, and pause whenever you're waiting on the AI yourself. The card shows up in about half the time
+- **Quicker to a card.** The three *go deeper* questions are written in the background right after the card appears, a card at a time, and pause whenever you're waiting on the AI yourself. In the build's tests with the built-in AI, a card shows up 13% sooner on macOS, 27% on Linux and 46% on Windows
 - **Fair checking.** When you answer out loud, clear cases are decided at once without AI (all the key words are there, or you said *I don't know*); otherwise one short AI call decides **right**, **close** or **wrong** and writes one line of feedback. It never calls an answer wrong when most of the key words are in it
 - **Hears your subject's words.** Whisper gets a short glossary of your latest card titles (and the card's topic when you answer), so technical terms come out spelled right, and it skips timestamps it doesn't need, which makes it faster
 
