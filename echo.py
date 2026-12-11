@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QSizePolicy, QApplication, QMainWindow, QWidget, 
     QSystemTrayIcon, QGraphicsOpacityEffect, QToolTip, QDialog, QCalendarWidget)
 from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))      # bundled files live here in the .exe
 
 # ---------- palette: near-black greys with bright text, high contrast and easy to read ----------
@@ -935,15 +935,19 @@ def blur_behind(win, on=True):
     return False
 
 _SPR = {}
-def sprite(w, eye=(8, 8, 9)):
-    """A ghost drawn once at full screen resolution and reused: much cheaper than drawing the shape every frame."""
-    w = max(6, int(w)); key = (w, eye)
+def sprite(w, eye=(8, 8, 9), line=False):
+    """A ghost drawn once at full screen resolution and reused: much cheaper than drawing the shape every frame.
+    line: just its outline and face, for the ghosts drifting behind the pages (they never muddy text)."""
+    w = max(6, int(w)); key = (w, eye, line)
     if key not in _SPR:
         dpr = max(1.0, QGuiApplication.primaryScreen().devicePixelRatio() if QGuiApplication.primaryScreen() else 1.0)
         pm = QPixmap(int(w * dpr) + 2, int(w * 1.1 * dpr) + 2); pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
         p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); m = QTransform(); m.translate(1, 1); m.scale(w - 2, (w - 2) * 1.1)
-        p.setPen(QPen(QColor(255, 255, 255), max(1.0, w / 34))); p.setBrush(Qt.NoBrush); p.drawPath(m.map(GP))   # an outline: never muddies text
-        p.setBrush(QColor(255, 255, 255)); mascot(p, m, body=False); p.end()
+        if line:
+            p.setPen(QPen(QColor(255, 255, 255), max(1.0, w / 34))); p.setBrush(Qt.NoBrush); p.drawPath(m.map(GP))
+            p.setBrush(QColor(255, 255, 255)); mascot(p, m, body=False)
+        else: mascot(p, m)                                                   # the same face as the icon
+        p.end()
         _SPR[key] = pm
     return _SPR[key]
 
@@ -1016,7 +1020,7 @@ class Frame(QWidget):
         p.setRenderHint(QPainter.Antialiasing); p.setClipPath(s.shape()); p.setClipRect(e.rect(), Qt.IntersectClip)
         for g in s.gh:
             r = s.spot(g)
-            if r.intersects(QRectF(e.rect())): p.setOpacity(g["a"] / 255); p.drawPixmap(r.topLeft(), sprite(g["w"], PANEL))
+            if r.intersects(QRectF(e.rect())): p.setOpacity(g["a"] / 255); p.drawPixmap(r.topLeft(), sprite(g["w"], PANEL, line=True))
 
 # ---------- window chrome: window buttons, the floating dock, the record button ----------
 class Lights(QWidget):
@@ -1356,7 +1360,7 @@ def link(t, fn, tip=None):
 
 STEPS = [("Say it", "Tell Echo something you learned. Talk, or type."),
          ("Echo writes the card", "A question on the front, the answer on the back."),
-         ("Remember it", "Answer in your head, flip the card, and tell Echo if you knew it. What you know comes back less often.")]
+         ("Remember it", "Say or type the answer, then flip the card. What you know comes back less often.")]
 def how_it_works(row=False):
     """What a flashcard is and how Echo uses it, in three numbered steps."""
     w = QWidget(); lay = QHBoxLayout(w) if row else QVBoxLayout(w); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(40 if row else 20)
