@@ -22,7 +22,7 @@ It lives in a deep graphite panel at the bottom of your screen, with big, high-c
 - **Your main language: English, Português or Español.** The whole app switches on the spot, Echo listens for that language, and the AI writes your cards in it
 - **Personal study or University.** Personal study gives friendly cards with everyday examples. University gives precise cards with the key definition or formula, exam-style questions (recall, application, why), and groups them by course, like *Calculus I* or *Organic Chemistry*
 
-Both can be changed any time in **Settings, You and Echo**.
+Both can be changed any time in **Settings, You and Echo**. Then pick a daily goal, and Echo becomes a habit, the way Duolingo does: review one card a day and your **streak** grows.
 
 <p align="center">
   <img src="assets/decks.png" width="100%" alt="My cards: each deck is a playing card with its own ghost, a due badge, a mastery bar and an exam countdown">
@@ -39,8 +39,16 @@ Both can be changed any time in **Settings, You and Echo**.
     <td width="50%" valign="top"><img src="assets/settings.png" alt="Settings: study mode, language, microphone, AI and daily card"><br><sub><b>Settings.</b> Study mode, language, microphone, which AI, and the daily card.</sub></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><img src="assets/celebrate.png" alt="Rating a card: it flies off with a spin, sparks and +10 XP float up, the streak flame flares"><br><sub><b>I knew it.</b> The card is tossed away, sparks and <i>+10 XP</i> float up, the ghosts hop and the streak flame flares.</sub></td>
+    <td width="50%" valign="top"><img src="assets/session.png" alt="Session complete: cards today, how many you knew, XP and the streak"><br><sub><b>Session complete.</b> Cards today, how many you knew, XP and your streak, counting up.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="assets/progress.png" alt="Your progress: the streak, freezes, a calendar of 16 weeks, the daily goal, this week's XP and achievements"><br><sub><b>Your progress.</b> Streak, freezes, 16 weeks of days, your goal, this week's XP and achievements.</sub></td>
+    <td width="50%" valign="top"><img src="assets/deck-open.png" alt="A deck opened: its flashcards, which lift and tilt toward your pointer"><br><sub><b>Inside a deck.</b> Cards lift and tilt toward your pointer and turn over in 3D.</sub></td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="assets/welcome.png" alt="Welcome: hello written by hand while the ghost flies around"><br><sub><b>Welcome.</b> <i>hello</i> writes itself by hand while the ghost flies around.</sub></td>
-    <td width="50%" valign="top"><img src="assets/welcome-setup.png" alt="Pick your language and Personal study or University"><br><sub><b>Make it yours.</b> Your language, and Personal study or University.</sub></td>
+    <td width="50%" valign="top"><img src="assets/welcome-setup.png" alt="Pick your language, Personal study or University, and a daily goal"><br><sub><b>Make it yours.</b> Your language, Personal study or University, and a daily goal.</sub></td>
   </tr>
 </table>
 
@@ -106,8 +114,30 @@ Needs iOS 17 or newer. Apple Intelligence needs iOS 26.
 - **Handwriting and a calm grid.** Titles and greetings (*Good morning*) are handwritten, while category names and card text stay in clean type; everything else sits on an 8-pixel grid, so spacing is the same everywhere
 - **Organized cards.** Sort My cards by newest, oldest, A to Z, or the ones you've reviewed least. Click a section's name to fold it, or fold them all. Echo counts a review each time you answer a card in Today, flip one in My cards, or open it
 - **Made for any window size.** Maximize Echo (the third window button, double-click the top bar, or F11) and text, cards and the talk button grow with it, while lines stay short enough to read
-- **Smooth, light motion.** Cards turn over when you flip them, pages glide in, messages slide up, ghosts drift by. It's all drawn from images prepared once, so it stays fast even full screen. Turn it off in **Settings, Look and feel, Motion effects**
+- **Motion that feels alive.** Cards turn over in real 3D, lifting off the page and catching the light as they pass edge-on. Rated cards fly away and the next one rises in. Cards in My cards lift and tilt toward your pointer. The ghosts behind the pages live at different depths: they drift, shy away from your pointer and watch it, blink, gather round the record button and pulse with your voice while Echo listens, circle while it thinks, and hop when you get a card right. The big ghost in the corner follows your pointer with its eyes. Everything runs on one shared clock that only ticks while something moves, so an idle Echo costs almost nothing. Turn it off in **Settings, Look and feel, Motion effects**
 - **Undo.** Deleting a card shows an **Undo** button (or press Ctrl+Z)
+- **Your cards are safe.** Echo writes the whole file and then swaps it in, so a crash or a full disk never leaves a broken file, and keeps yesterday's copy as `cards.backup.json`, which it reads if `cards.json` ever gets damaged
+
+## A daily habit, like Duolingo
+
+Remembering works best a little every day, so Echo makes coming back feel good.
+
+- **Streak.** The flame in the top bar counts the days in a row you've reviewed at least one card. It's an outline until you've done today's card, and it flares up when the streak grows
+- **Streak freezes.** Miss a day and a freeze keeps your streak going on its own. You earn one every 7 days and can hold 2
+- **Daily goal.** Casual (10 XP, about one card), Regular (30), Serious (50) or Intense (100), picked in the welcome or in **Settings, Daily goal and streak**. The ring next to the flame and the bar at the top of Today fill as you go
+- **XP and combos.** A card you knew is 10 XP, one you didn't yet is 6 (trying counts), saying or typing the answer first adds 2, and 3 or more right in a row add a combo bonus. New cards are 5 XP each, up to 25 a day. XP adds up to levels
+- **Celebrations.** The card you rated flies off, sparks and *+10 XP* float up, and the ghosts behind the page hop. Reaching your goal rains silver confetti. Achievements, new freezes and levels drop in as banners
+- **Session complete.** When nothing is due, Today shows how many cards you did, how many you knew, your XP and your streak, and offers one more for practice, which still counts toward your goal
+- **Your progress.** Click the flame for your streak and best, your freezes, a calendar of the last 16 weeks, this week's XP, your goal, 18 achievements (*First echo*, *One week*, *In the zone*, *Night owl*…) and the ghost's outfits
+- **The ghost's outfits.** A party hat, a scarf, headphones, a graduation cap, a wizard hat and a crown, each unlocked by an achievement. The ghost wears it on New card, in the welcome and on your shared streak, smiles once your goal is done, and looks a little worried late in the day if your streak is waiting
+- **An evening nudge.** With Echo in the tray, if you have a streak and haven't reviewed by 7 pm (you choose the hour), one notification reminds you. A dot on the Today tab says the same while Echo is open
+- **Share your streak.** **Share my streak** makes a portrait picture with your ghost, the flame and your days, saves it in Pictures and copies it, ready to paste into a story or a chat
+
+<p align="center">
+  <img src="assets/share-streak.png" width="32%" alt="A shareable streak picture: the ghost in a scarf, a flame and 13 day streak">
+</p>
+
+Everything here is saved next to your cards in `progress.json`, on your computer.
 
 ## Today's card, outside the app
 
@@ -208,11 +238,47 @@ Press **?** (or click **?** in the top bar) to see all of them in the app. On a 
 | Double-click the top bar | Maximize or restore |
 | Right-click a deck | Study it, set its exam date, rename it |
 
+## Echo Pro
+
+Echo stays free, and everything above is part of it. An optional **Echo Pro** is on the way for people who use Echo every day and want to help keep it going: every outfit for the ghost right away, up to 5 streak freezes instead of 2, and repairing a streak you lost in the last 3 days. Until it's out, nothing in the app mentions it.
+
+## Privacy
+
+Your cards, your voice and the built-in AI stay on your computer. Echo has no account, no analytics and no ads. Something leaves your computer only when you choose another AI in Settings. Details in [PRIVACY.md](PRIVACY.md).
+
+## Speed
+
+Echo 3.0 was rebuilt for speed and measured against 2.4.1 on the same machine, with the same sample cards ([tools/bench.py](tools/bench.py), median of three runs):
+
+With 2,000 cards:
+
+| | 2.4.1 | 3.0 | |
+| --- | --- | --- | --- |
+| Open **All cards** in My cards | 2.65 s | 0.33 s | 8× faster (600 cards: 0.80 s → 0.14 s) |
+| Search as you type | 1.34 s | 0.10 s | 13× faster |
+| Deck numbers (cards, due, mastery) | 3.8 ms | 0.8 ms | 5× faster |
+| CPU while the decks are on screen | 21% of a core | 13% | 1.6× less, with twice as many ghosts moving |
+| CPU while Today is on screen | 6% | 4% | 1.4× less |
+| Rate a card | 22 ms | 21 ms | The same, while also counting XP, the streak and achievements |
+| Start to the first screen | 0.17 s | 0.20 s | A little slower: it also builds the streak and the goal now. Settings is built when you first open it |
+
+Measured offscreen on a small two-core Linux machine. Most computers are quicker, but the differences hold.
+
+Most of it comes from drawing each flashcard in one go instead of building it from labels and layouts, one animation clock for everything instead of a timer per widget, settings read from memory instead of the settings store on every frame, deck numbers worked out in one pass, and saving your cards a moment later and off the interface's thread, so several changes in a row become one write. Saving is also safer now: the file is written in full and then swapped in, and yesterday's copy is kept as `cards.backup.json`.
+
 ## Run from source
 
 ```bash
 pip install -r requirements.txt
 python echo.py
+```
+
+The app lives in the `echo_app` package: `srs.py` (when cards come back), `progress.py` (streaks, XP, achievements), `store.py` (saving), `speech.py`, `ai/` (prompts, engines, cards, the router) and `ui/` (one module per page, plus `fx.py` for motion and `art.py` for the ghost). Checks:
+
+```bash
+pip install pytest ruff black
+ruff check . && black --check echo_app tests tools echo.py && QT_QPA_PLATFORM=offscreen pytest -q
+python tools/screenshots.py   # redraws the screenshots in assets/
 ```
 
 When run from source, the voice model downloads on first use, and the AI model (about 1 GB) downloads with your first card. On a Mac this also installs PyObjC, which is how Echo asks for the glass. Cards are saved in `%APPDATA%\Echo` on Windows and `~/.local/share/echo` elsewhere. If something goes wrong, `echo.log` in the same folder says what.
