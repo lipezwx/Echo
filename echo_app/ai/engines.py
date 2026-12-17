@@ -34,9 +34,12 @@ def fetch_local():
     dest = DATA / "models" / LOCAL_MODEL[2]
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(".part")
-    with urllib.request.urlopen(
-        f"https://huggingface.co/{LOCAL_MODEL[1]}/resolve/main/{LOCAL_MODEL[2]}", timeout=60
-    ) as r, open(part, "wb") as f:
+    with (
+        urllib.request.urlopen(
+            f"https://huggingface.co/{LOCAL_MODEL[1]}/resolve/main/{LOCAL_MODEL[2]}", timeout=60
+        ) as r,
+        open(part, "wb") as f,
+    ):
         shutil.copyfileobj(r, f, 1 << 20)
     part.replace(dest)
     return dest

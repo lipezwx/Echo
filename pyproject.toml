@@ -1,0 +1,17 @@
+# Tool settings only: Echo is run with `python echo.py` and packaged with PyInstaller, not installed with pip.
+
+[tool.black]
+line-length = 120
+target-version = ["py310", "py311", "py312", "py313"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["ios"]
+
+[tool.ruff.lint]
+# Real bugs only: pyflakes (undefined names, unused imports), syntax errors, and a few bug-prone patterns.
+select = ["F", "E9", "B006", "B008", "B012", "B023", "PLE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -57,22 +57,32 @@ def mastery(cs):
 
 
 def deck_info(cards):
-    """For each deck: (cards, due today, mastery 0..1)."""
+    """For each deck: (cards, due today, mastery 0..1), in one pass over the cards."""
     t, by = today_iso(), {}
+    auto = group_mode() == "auto"
     for c in cards:
-        by.setdefault(group_of(c), []).append(c)
-    return {
-        g: (len(cs), sum(1 for c in cs if is_due(c, t) and c.get("rated") != t), mastery(cs)) for g, cs in by.items()
-    }
+        g = c.get("cat") or ((c.get("topic") or GENERAL) if auto else UNSORTED)
+        n, due, known = by.get(g, (0, 0, 0.0))
+        due += str(c.get("due", "")) <= t and c.get("rated") != t
+        known += min(c.get("box", 0), 6) / 6 if "box" in c else 0.0
+        by[g] = (n + 1, due, known)
+    return {g: (n, due, known / n) for g, (n, due, known) in by.items()}
+
+
+_EXAMS = {"raw": None, "dates": {}}
 
 
 def exams():
-    """Exam dates you set for your courses: {deck: "YYYY-MM-DD"}."""
-    try:
-        d = json.loads(cfg("exams", "{}") or "{}")
-    except (ValueError, TypeError):
-        d = {}
-    return {k: v for k, v in d.items() if isinstance(v, str) and v} if isinstance(d, dict) else {}
+    """Exam dates you set for your courses: {deck: "YYYY-MM-DD"}. Parsed once per change, not once per card."""
+    raw = cfg("exams", "{}") or "{}"
+    if raw != _EXAMS["raw"]:
+        try:
+            d = json.loads(raw)
+        except (ValueError, TypeError):
+            d = {}
+        _EXAMS["raw"] = raw
+        _EXAMS["dates"] = {k: v for k, v in d.items() if isinstance(v, str) and v} if isinstance(d, dict) else {}
+    return dict(_EXAMS["dates"])
 
 
 def set_exam(g, iso=""):
@@ -85,8 +95,9 @@ def set_exam(g, iso=""):
 
 def exam_in(g):
     """Days until this deck's exam (0 = today), or None when there's no exam ahead."""
+    exams()  # refresh the parsed dates if they changed
     try:
-        n = (datetime.date.fromisoformat(exams()[g]) - datetime.date.today()).days
+        n = (datetime.date.fromisoformat(_EXAMS["dates"][g]) - datetime.date.today()).days
     except (KeyError, ValueError):
         return None
     return n if n >= 0 else None
@@ -104,7 +115,10 @@ def daily_card(cards, skip=False, extra=False):
     if not cards:
         return None
     today = today_iso()
-    cur = next((x for x in cards if x["id"] == S.value("daily_id")), None) if S.value("daily_date") == today else None
+    cur = None
+    if S.value("daily_date") == today:
+        did = S.value("daily_id")
+        cur = next((x for x in cards if x["id"] == did), None)
     if cur and not skip and not extra and cur.get("rated") != today:
         return cur
     if extra:
@@ -146,9 +160,9 @@ def group_of(c):
 
 def groups(cards):
     """Group names with how many cards each has, biggest first; Unsorted / General last."""
-    n = {}
+    n, auto = {}, group_mode() == "auto"
     for c in cards:
-        g = group_of(c)
+        g = c.get("cat") or ((c.get("topic") or GENERAL) if auto else UNSORTED)
         n[g] = n.get(g, 0) + 1
     return sorted(n.items(), key=lambda kv: (kv[0] in (GENERAL, UNSORTED), -kv[1], kv[0].lower()))
 

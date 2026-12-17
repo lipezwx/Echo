@@ -1,6 +1,8 @@
 """Speech to text with Whisper, running on this computer."""
 
+import os
 import threading
+
 from PySide6.QtMultimedia import QAudioFormat
 from echo_app.config import DATA, HERE, cfg
 
@@ -21,6 +23,7 @@ def whisper():
                 str(local) if local.exists() else "base",
                 device="cpu",
                 compute_type="int8",
+                cpu_threads=max(1, min(8, (os.cpu_count() or 4) - 1)),  # all but one core: the window stays smooth
                 download_root=str(DATA / "models"),
             )
     return _model
@@ -31,10 +34,13 @@ def transcribe(audio, hint=""):
     No timestamps: Echo never shows them, and skipping them makes Whisper write the words faster."""
     if len(audio) < 16000 * 0.4:
         return ""
+    long = len(audio) > 16000 * 30
     segs, _ = whisper().transcribe(
         audio,
         language=cfg("lang") or None,
-        beam_size=5,
+        beam_size=3 if long else 5,  # long dictations: a narrower search, much quicker, nearly the same words
+        temperature=(0.0, 0.4),  # at most one retry on a garbled stretch, instead of up to five
+        condition_on_previous_text=False,  # no runaway repeats on long notes
         vad_filter=True,
         without_timestamps=True,
         initial_prompt=hint or None,
@@ -81,11 +87,24 @@ def to_16k_mono(raw, fmt):
     return a
 
 
+_KIND = {
+    QAudioFormat.Int16: ("<i2", 32768.0),
+    QAudioFormat.Int32: ("<i4", 2147483648.0),
+    QAudioFormat.Float: ("<f4", 1.0),
+}
+
+
 def level(raw, fmt):
+    """How loud the last moment of audio is, 0..1, for the rings and the listening ghosts. Read straight from the
+    microphone's samples: no conversion to 16 kHz needed just to measure loudness (it runs 12 times a second)."""
     import numpy as np
 
-    try:
-        a = to_16k_mono(raw[-6400:], fmt) if raw else None
-    except Exception:
+    if not raw:
         return 0.0
-    return 0.0 if a is None or not len(a) else float(min(1.0, np.sqrt(np.mean(a * a)) * 8))
+    dtype, full = _KIND.get(fmt.sampleFormat(), ("u1", 128.0))
+    size = np.dtype(dtype).itemsize
+    raw = raw[-(len(raw) // size) * size :]
+    a = np.frombuffer(raw, dtype).astype(np.float32)
+    if dtype == "u1":
+        a -= 128.0
+    return 0.0 if not len(a) else float(min(1.0, np.sqrt(np.mean(a * a)) / full * 8))
