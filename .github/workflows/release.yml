@@ -3,9 +3,9 @@ name: Build installers
 on:
   push:
     branches: [main]
-    paths: ["echo.py", "installer/**", "requirements.txt", ".github/workflows/release.yml"]
+    paths: ["echo.py", "echo_app/**", "fonts/**", "installer/**", "requirements.txt", ".github/workflows/release.yml"]
   pull_request:            # a pull request builds all three and runs the AI checks, but publishes nothing
-    paths: ["echo.py", "installer/**", "requirements.txt", ".github/workflows/release.yml"]
+    paths: ["echo.py", "echo_app/**", "fonts/**", "installer/**", "requirements.txt", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
@@ -84,13 +84,13 @@ jobs:
       - name: Download the Whisper voice model (bundled, so voice works offline)
         run: python -c "from faster_whisper import download_model; download_model('base', output_dir='models/whisper-base')"
 
-      - name: Download the built-in AI model named in echo.py (bundled, so smart cards work offline)
+      - name: Download the built-in AI model named in echo_app/ai/engines.py (bundled, so smart cards work offline)
         run: python installer/get_model.py
 
       - name: Build Echo
         shell: bash
         run: >
-          pyinstaller echo.py --name Echo --windowed --noconfirm --icon ${{ matrix.icon }}
+          pyinstaller echo.py --name Echo --windowed --noconfirm --icon ${{ matrix.icon }} --collect-submodules echo_app
           --osx-bundle-identifier io.github.lipezwx.echo
           --add-data "fonts${{ matrix.sep }}fonts" --add-data "models${{ matrix.sep }}models"
           --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all llama_cpp
@@ -154,10 +154,10 @@ jobs:
           cat card.json
           python -c "import json,sys; c=json.load(open('card.json',encoding='utf-8')); g=(c.get('grade_right') or {}).get('verdict'); b=(c.get('grade_wrong') or {}).get('verdict'); ok=c.get('by')=='local' and len(c.get('two_topics',[]))>=2 and not c.get('simple') and len(c.get('questions',[]))==3 and c.get('broker')=='delete' and len(c.get('back','').split())<=30 and bool(c.get('answer')) and g in ('right','close') and b in ('wrong','close'); print('AI card OK in', c.get('card_seconds'), 's + questions', c.get('questions_seconds'), 's, answer in', c.get('answer_seconds'), 's, grading', g, '/', b, 'in', c.get('grade_seconds'), 's, mix-up fix:', repr(c.get('fix')), 'on the right note:', repr(c.get('fix_on_correct')), 'card back:', repr(c.get('fix_back')), 'two topics', c.get('two_topics'), 'in', c.get('two_seconds'), 's' if ok else 'FAILED'); sys.exit(0 if ok else 1)"
 
-      - name: Read version from echo.py
+      - name: Read version from echo_app/__init__.py
         id: ver
         shell: bash
-        run: python -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo.py",encoding="utf-8").read())[1])' >> "$GITHUB_OUTPUT"
+        run: python -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo_app/__init__.py",encoding="utf-8").read())[1])' >> "$GITHUB_OUTPUT"
 
       - name: Windows installer (.exe)
         if: matrix.name == 'windows'
@@ -198,9 +198,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Read version from echo.py
+      - name: Read version from echo_app/__init__.py
         id: ver
-        run: python3 -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo.py",encoding="utf-8").read())[1])' >> "$GITHUB_OUTPUT"
+        run: python3 -c 'import re;print("v="+re.search(r"VERSION = \"(.+?)\"",open("echo_app/__init__.py",encoding="utf-8").read())[1])' >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           path: out
