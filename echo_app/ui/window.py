@@ -1,8 +1,11 @@
 """The window: a wide floating panel at the bottom of the screen."""
 
-import datetime, threading, time
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt
-from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
+import datetime
+import threading
+import time
+
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -14,24 +17,29 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
+    QWidget,
 )
+from echo_app import pro
 from echo_app.ai.cards import deepen_all, regroup
 from echo_app.ai.engines import engine, local_file, prime_local
 from echo_app.ai.router import best_match
 from echo_app.config import S, cfg, log, motion
 from echo_app.i18n import _UI, tr
 from echo_app.jobs import Job
+from echo_app.progress import ACHIEVEMENTS, COSTUMES, Progress
 from echo_app.speech import whisper
-from echo_app.srs import daily_card, group_of, rate
+from echo_app.srs import daily_card, deck_info, group_of, rate
 from echo_app.store import load_cards, save_cards
 from echo_app.ui.art import logo
 from echo_app.ui.capture import Capture
 from echo_app.ui.chrome import Dock, DockRow, Frame, Lights, Toolbar
+from echo_app.ui.fx import FxLayer
 from echo_app.ui.gestures import Gestures
 from echo_app.ui.library import Library, Tile
 from echo_app.ui.overlays import Hello, Sheet
 from echo_app.ui.platform import blur_behind, notify
 from echo_app.ui.settings import Setup
+from echo_app.ui.streak import Banner
 from echo_app.ui.theme import QSS, scaled
 from echo_app.ui.today import Today
 from echo_app.ui.widgets import Mic
@@ -47,6 +55,8 @@ class Win(QMainWindow):
         super().__init__()
         self.setWindowTitle("Echo")
         self.cards = load_cards()
+        self.progress = Progress()  # the streak, the daily goal, XP and achievements
+        self.dress()
         self.pin, self.collapsed, self.blurred, self.full_h = cfg("pin", "1") != "0", False, False, 620
         self.drag, self.cur, self.hooked, self.ai_warm = None, None, None, False
         self.hold = threading.Event()  # set while you wait on the AI: background work pauses
@@ -65,6 +75,8 @@ class Win(QMainWindow):
         self.bar = self.st = self.dk = None
         self.scale = 1.0
         self.build()
+        self.fxl = FxLayer(self.fr)  # sparks, confetti and "+10 XP", over everything
+        self.banner = Banner(self)  # "Daily goal reached", achievements
         self.tl = QFrame(self.fr)
         self.tl.setObjectName("toast")
         self.tl.setAttribute(Qt.WA_StyledBackground)
@@ -77,7 +89,8 @@ class Win(QMainWindow):
         self.tlb = QPushButton(tr("Undo"))
         self.tlb.setObjectName("toastb")
         self.tlb.setCursor(Qt.PointingHandCursor)
-        self.tlb.clicked.connect(self.undo)
+        self.toast_fn = self.undo
+        self.tlb.clicked.connect(lambda: self.toast_fn())
         th.addWidget(self.tlt)
         th.addWidget(self.tlb)
         self.tl.hide()
@@ -93,8 +106,9 @@ class Win(QMainWindow):
         self._fit.setInterval(120)
         self._fit.timeout.connect(self.fit)  # after resizing settles
         self.day = QTimer(self)
-        self.day.timeout.connect(lambda: self.notify_today())
-        self.day.start(10 * 60 * 1000)  # a new day while running
+        self.day.timeout.connect(self.daily_tick)
+        self.day.start(10 * 60 * 1000)  # a new day while running, the evening streak reminder
+        self.badges()
         QShortcut(QKeySequence("Ctrl+Z"), self, self.undo)
         for i in range(4):
             QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self, lambda i=i: self.go(i))
@@ -123,6 +137,7 @@ class Win(QMainWindow):
         )  # load voice model in the background
         QTimer.singleShot(6000, lambda: self.warm_ai() if engine() == "local" else None)  # and the built-in AI
         QTimer.singleShot(9000, self.enrich)  # questions a card was still waiting for last time
+        QTimer.singleShot(12000, self.check_pro)  # an Echo Pro key is re-checked about once a week
 
     def build(self):
         """Make the top strip, the four pages and the dock. Run again to switch language or study mode on the spot."""
@@ -133,7 +148,7 @@ class Win(QMainWindow):
                 w.hide()
                 w.deleteLater()
         self.st = QStackedWidget()
-        self.pages = [Today(self), Capture(self), Library(self), Setup(self)]
+        self.pages = [Today(self), Capture(self), Library(self), QWidget()]  # Settings is built when you first open it
         for p in self.pages:
             self.st.addWidget(p)
         self.bar = Toolbar(self)
@@ -142,8 +157,9 @@ class Win(QMainWindow):
         self.lay.addWidget(self.bar)
         self.lay.addWidget(self.st, 1)
         self.lay.addWidget(self.dk)
-        if hasattr(self, "tl"):
-            self.tl.raise_()
+        for w in ("fxl", "banner", "tl"):
+            if hasattr(self, w):
+                getattr(self, w).raise_()
         if self.over is not None if hasattr(self, "over") else False:
             self.over.raise_()
         self.fit()
@@ -309,16 +325,175 @@ class Win(QMainWindow):
         self._rg.fail.connect(lambda e: self.toast("The AI couldn't sort them. Try again later"))
         self._rg.start()
 
-    def rate(self, i, knew):
-        """You said whether you knew a card: schedule when it comes back, then on to the next one."""
+    def rate(self, i, knew, said=False, at=None):
+        """You said whether you knew a card: schedule when it comes back, count it for your streak and goal,
+        celebrate what it earned, then on to the next card. said: you said or typed the answer first.
+        at: where on the panel to celebrate (the button you pressed)."""
         c = next((c for c in self.cards if c["id"] == i), None)
         if not c:
             return
         n = rate(c, knew)
         save_cards(self.cards)
+        gain = self.progress.review(knew, said=said, pro=self.is_pro(), ctx=self.achievement_ctx())
         self.pages[2].blobs.pop(i, None)
-        self.pages[0].refresh(self.cards)
-        self.toast(tr("Nice. Back in {n} days", n=n) if knew else "No problem. It comes back tomorrow")
+        self.pages[0].refresh(self.cards, entering=True)
+        self.celebrate(gain, at, knew)
+        back = tr("Back in {n} days", n=n) if knew else tr("Back tomorrow")
+        self.toast(back if motion() else f"+{gain.xp} XP  ·  {back}")  # with motion on, the XP floats up instead
+
+    # --- the daily loop
+    def is_pro(self):
+        return pro.active()
+
+    def pro_available(self):
+        return pro.available()
+
+    def achievement_ctx(self):
+        """What the achievements need to know about your cards. The deck pass only runs until "Mastered" is won."""
+        if self.progress.unlocked("mastered"):
+            return {"cards": len(self.cards), "mastered": 1}
+        info = deck_info(self.cards)
+        return {"cards": len(self.cards), "mastered": sum(1 for n, _, k in info.values() if n >= 3 and k >= 0.8)}
+
+    def celebrate(self, gain, at=None, knew=None):
+        """Show what an action earned: XP floating up, sparks, the ghosts hopping, the streak flaring, the goal bar
+        filling, and a banner for a goal reached, an achievement, a freeze or a level."""
+        fx, fr = self.fxl, self.fr.rect()
+        at = at if at is not None else QPointF(fr.width() / 2, fr.height() * 0.45)
+        if gain.xp:
+            fx.text(at + QPointF(0, -24), f"+{gain.xp} XP", 30)
+        if knew:
+            fx.burst(at, "spark", 16, speed=380)
+            self.fr.cheer(big=gain.combo >= 5)
+            if gain.combo >= 3:
+                fx.ring(at, 70 + 6 * min(gain.combo, 10))
+        chip = self.bar.streak if self.bar else None
+        if chip is not None:
+            chip.refresh()
+            if gain.extended:
+                chip.flare()
+                fx.burst(fx.at(chip, QPointF(22, 17)), "spark", 10, speed=220)
+        today = self.pages[0]
+        if getattr(today, "goalbar", None) is not None:
+            from shiboken6 import isValid
+
+            if isValid(today.goalbar):
+                today.goalbar.refresh(combo=gain.combo)
+                if gain.goal_reached:
+                    today.goalbar.flash()
+        if gain.goal_reached:
+            fx.confetti(90)
+            self.fr.cheer(big=True)
+            self.banner.say(
+                tr("Daily goal reached!"),
+                tr("{x} XP today. Your ghost is proud of you.", x=self.progress.xp_today()),
+                "goal",
+            )
+        if gain.extended and gain.streak in (3, 7, 14, 30, 50, 100, 200, 365, 500, 1000):
+            self.banner.say(
+                tr("{n}-day streak!", n=gain.streak), tr("You've shown up {n} days in a row.", n=gain.streak), "streak"
+            )
+        if gain.freeze_earned:
+            self.banner.say(tr("Streak freeze earned"), tr("Miss a day and it keeps your streak going."), "freeze")
+        for a in gain.unlocked:
+            title, how = next(((ti, h) for aid, ti, h in ACHIEVEMENTS if aid == a), (a, ""))
+            outfit = next((name for cid, name, rule in COSTUMES if rule == a), None)
+            line = tr(how) + ("  ·  " + tr("New outfit: {o}", o=tr(outfit)) if outfit else "")
+            self.banner.say(tr(title), line, a)
+        if gain.level_up:
+            self.banner.say(tr("Level {n}", n=gain.level_up), tr("Keep going: every card counts."), "level")
+        self.badges()
+        self.dress()
+
+    def badges(self):
+        """A dot on Today while today's card still waits (and the streak with it)."""
+        if self.dk:
+            self.dk.tabs.badge(0, bool(self.cards) and not self.progress.done_today())
+
+    def dress(self):
+        """The ghost's outfit and mood everywhere it appears."""
+        pg, hour = self.progress, datetime.datetime.now().hour
+        Mic.costume = pg.costume if pg.costume_ok(pg.costume, self.is_pro()) else "none"
+        Mic.mood = "happy" if pg.goal_done() else "worried" if pg.at_risk() and hour >= 18 else None
+        if getattr(self, "st", None) and self.pages:
+            self.pages[1].mic.update()
+
+    def costume_changed(self):
+        self.dress()
+        self.toast("Your ghost has a new look")
+
+    def set_goal(self, xp):
+        self.progress.set_goal(xp)
+        if self.bar:
+            self.bar.streak.refresh()
+        if self.st and self.st.currentIndex() == 0:
+            self.pages[0].refresh(self.cards)
+        self.toast(tr("Daily goal: {x} XP", x=xp))
+
+    def show_progress(self):
+        from echo_app.ui.progress_view import ProgressSheet
+
+        self.overlay(ProgressSheet)
+
+    def share_streak(self):
+        from echo_app.ui.share import save_and_copy
+
+        try:
+            path = save_and_copy(self.progress)
+        except Exception as e:  # noqa: BLE001 - a picture that can't be saved shouldn't take Echo down
+            log(f"share failed: {e}")
+            self.toast("Couldn't make the picture")
+            return
+        self.toast(
+            "Copied, and saved in Pictures. Paste it anywhere",
+            action=(tr("Show"), lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))),
+        )
+
+    def repair_streak(self):
+        if not self.is_pro():
+            QDesktopServices.openUrl(QUrl(pro.CHECKOUT_URL))
+            return
+        if self.progress.repair():
+            self.bar.streak.refresh()
+            self.bar.streak.flare()
+            self.fxl.confetti(60)
+            self.toast(tr("Streak repaired: {n} days", n=self.progress.streak))
+            if self.over is not None:
+                self.over.close_()
+
+    def check_pro(self):
+        if pro.available() and pro.due_for_check():
+            self._pro = Job(pro.validate)
+            self._pro.ok.connect(lambda ok: self.dress())
+            self._pro.start()
+
+    def daily_tick(self):
+        """Every few minutes: a new day settles the streak; in the evening, a reminder if the streak is at risk."""
+        self.progress.settle()
+        if self.bar:
+            self.bar.streak.refresh(animate=False)
+        self.badges()
+        self.dress()
+        self.notify_today()
+        self.remind_streak()
+
+    def remind_streak(self, force=False):
+        """One evening nudge, like Duolingo's, when you have a streak and haven't reviewed today."""
+        now, pg = datetime.datetime.now(), self.progress
+        today = now.date().isoformat()
+        hour = int(cfg("streak_hour", "19") or 19)
+        if not force and (
+            cfg("streak_remind", "1") == "0"
+            or not pg.at_risk()
+            or now.hour < hour
+            or S.value("streak_nudged") == today
+            or (self.isVisible() and self.isActiveWindow())
+        ):
+            return False
+        S.setValue("streak_nudged", today)
+        n = max(1, pg.streak)
+        self.notify(tr("Your {n}-day streak ends at midnight", n=n), tr("One card keeps it going. It takes a minute."))
+        return True
 
     def seen(self, i):
         """Count a review (flipped to the answer, or opened), for 'Least reviewed'."""
@@ -473,6 +648,7 @@ class Win(QMainWindow):
 
     def rec_ui(self, live=False, sec=0, busy=False, lv=0.0):
         self.dk.rec.state(live=live, busy=busy, lv=lv, sec=sec)
+        self.fr.set_mode("listen" if live else "think" if busy else "idle", lv)  # the ghosts listen and think with you
 
     def record(self):
         """The record button: on Today, while Echo is listening to your answer, it stops that; everywhere else it talks to Echo."""
@@ -495,6 +671,8 @@ class Win(QMainWindow):
         super().resizeEvent(e)
         if getattr(self, "over", None) is not None:
             self.over.setGeometry(self.fr.rect())
+        if getattr(self, "fxl", None) is not None:
+            self.fxl.fit()
         if self.st:
             self._fit.start() if hasattr(self, "_fit") else None
 
@@ -544,6 +722,8 @@ class Win(QMainWindow):
         if self.collapsed:
             self.collapse(False)
         was = self.st.currentIndex()
+        if i == 3:
+            self.settings_page()
         self.tabs.select(i)
         self.st.setCurrentIndex(i)
         if i == 0:
@@ -576,8 +756,22 @@ class Win(QMainWindow):
             a.start()
             self._slide = a
 
-    def toast(self, msg, undo=False):
+    def settings_page(self):
+        """Settings, made the first time it's needed: a quicker start for a page you open now and then."""
+        if not isinstance(self.pages[3], Setup):
+            old, page = self.pages[3], Setup(self)
+            self.st.insertWidget(3, page)
+            self.st.removeWidget(old)
+            old.deleteLater()
+            self.pages[3] = page
+        return self.pages[3]
+
+    def toast(self, msg, undo=False, action=None):
+        """A short message above the dock. undo: with an Undo button. action: (label, fn) for another button."""
         self.tlt.setText(tr(msg))
+        self.toast_fn = action[1] if action else self.undo
+        self.tlb.setText(action[0] if action else tr("Undo"))
+        undo = undo or bool(action)
         self.tlb.setVisible(undo)
         self.tl.layout().setContentsMargins(18, 7, 8 if undo else 18, 7)
         self.tl.adjustSize()
@@ -663,6 +857,7 @@ class Win(QMainWindow):
             else:
                 self.go(2)
                 self.pages[2].refresh(self.cards, fresh=[c["id"] for c in new])
+            self.made(new)
             self.toast(
                 "The AI couldn't answer, so I made a simple card"
                 if simple and n == 1
@@ -680,6 +875,7 @@ class Win(QMainWindow):
                 return
             self.go(2)
             self.pages[2].refresh(self.cards, fresh=ids)
+            self.made(ids, notes=True)
             self.toast(tr("{n} cards from your notes", n=len(ids)))
             self.enrich()
         elif a == "search":
@@ -702,6 +898,24 @@ class Win(QMainWindow):
                 r.get("reply") or "I couldn't answer that just now. You can still keep it as a card.",
                 asked=(r.get("items") or [""])[0],
             )
+
+    def made(self, new, notes=False):
+        """New cards: XP for them, and a puff of little ghosts where they landed."""
+        gain = self.progress.cards_made(len(new), notes=notes, ctx=self.achievement_ctx())
+        lib = self.pages[2]
+
+        def puff():
+            tiles = [t for t in getattr(lib, "flat", []) if getattr(t, "new", False)][:3] or getattr(lib, "flat", [])[
+                :1
+            ]
+            for w in tiles:
+                try:
+                    self.fxl.burst(self.fxl.at(w), "ghost", 5, speed=200)
+                except RuntimeError:
+                    pass
+
+        QTimer.singleShot(480, puff)
+        self.celebrate(gain, QPointF(self.fr.width() / 2, self.fr.height() * 0.3))
 
     def delete(self, i):
         k = next((n for n, c in enumerate(self.cards) if c["id"] == i), None)

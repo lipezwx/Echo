@@ -54,18 +54,22 @@ from echo_app.srs import (
 )
 from echo_app.store import save_cards
 from echo_app.ui.art import GP, mascot
-from echo_app.ui.fx import GhostZoom, deal, flip_anim
-from echo_app.ui.theme import WHITE
+from echo_app.ui.fx import GhostZoom, Ticker, deal, flip_anim
+from echo_app.ui.theme import LINE, MUT, RAISED, SURF, WHITE
 from echo_app.ui.widgets import Art, Col, L, QA, caps, pick_date
 from echo_app.ui.util import repolish, wipe
 
 
-class Tile(QFrame):
-    """One flashcard in the grid. Click to flip it, double-click or ↗ to open it, right-click for more."""
+class Tile(QWidget):
+    """One flashcard in the grid. Click to flip it, double-click or ↗ to open it, right-click for more.
+
+    Painted in one go instead of being built from labels and layouts: a grid of hundreds of cards appears several
+    times faster, and the card can lift and tilt toward your pointer, catching the light, like the decks do."""
 
     SIZES = [(240, 184), (288, 224), (352, 264), (432, 320)]  # pinch or Ctrl +/- in My cards
     W, H = SIZES[1]
     ui = 1.0
+    PAD = (24, 16, 16, 16)  # left, top, right, bottom
 
     @classmethod
     def zoom(cls, k):
@@ -73,37 +77,213 @@ class Tile(QFrame):
 
     def __init__(self, c, lib, new=False):
         super().__init__()
-        self.setObjectName("tile")
-        self.c, self.lib, self.back = c, lib, False
-        self.setProperty("new", new)
+        self.c, self.lib, self.back, self.new = c, lib, False, new
+        self.cache, self.lift, self.tx, self.ty, self.gx, self.gy = None, 0.0, 0.0, 0.0, 0.0, 0.0
+        self.hot_open, self.born = False, time.monotonic() if new else 0.0
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setMouseTracking(True)
         self.setMinimumSize(self.W - 30, self.H)
         self.setMaximumHeight(self.H)
         self.setToolTip(tr("Click to flip  ·  double-click to open  ·  right-click to move or delete"))
-        v = QVBoxLayout(self)
-        v.setContentsMargins(24, 16, 16, 16)
-        v.setSpacing(8)
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        self.k = L(c["title"], "pill", False)
-        self.k.setMaximumWidth(self.W - 80)
-        op = QPushButton(tr("↗"))
-        op.setObjectName("open")
-        op.setCursor(Qt.PointingHandCursor)
-        op.setFixedSize(28, 24)
-        op.setToolTip(tr("Open the whole card"))
-        op.clicked.connect(lambda: lib.open(c["id"]))
-        top.addWidget(self.k)
-        top.addStretch()
-        top.addWidget(op)
-        v.addLayout(top)
-        self.t = L(c["front"], "tq")
-        self.t.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        v.addWidget(self.t, 1)
-        self.h = L(back_text(c), "is", False)
-        v.addWidget(self.h)  # when it comes back to Today: the memory, at a glance
+        if new and motion():
+            self._run()
 
+    # --- the parts of the card
+    def card_rect(self):
+        return QRectF(self.rect()).adjusted(3, 5, -3, -2)
+
+    def open_rect(self):
+        r = self.card_rect()
+        return QRectF(r.right() - self.PAD[2] - 28, r.top() + self.PAD[1], 28, 24)
+
+    def _fonts(self):
+        k = self.ui
+        pill, q, a, small = QFont("Inter"), QFont("Instrument Serif"), QFont("Inter"), QFont("Inter")
+        pill.setPixelSize(round(14 * k))
+        pill.setWeight(QFont.Bold)
+        q.setPixelSize(round(25 * k))
+        a.setPixelSize(round(18 * k))
+        small.setPixelSize(round(14 * k))
+        return pill, q, a, small
+
+    def face(self):
+        """The card, front or back, drawn once per size and side."""
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr, self.back, self.ui, self.c.get("due"), self.c.get("box"))
+        if self.cache and self.cache[0] == key:
+            return self.cache[1]
+        r = self.card_rect()
+        pm = QPixmap(max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        shape = QPainterPath()
+        shape.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 18, 18)
+        p.fillPath(shape, QColor(RAISED if self.back else SURF))
+        p.setPen(QPen(QColor(255, 255, 255, 46 if self.back else 18), 1))
+        p.drawPath(shape)
+        pill_f, q_f, a_f, small_f = self._fonts()
+        L_, T, R_, B = self.PAD
+        x0, y0, inner = r.left() + L_, r.top() + T, r.width() - L_ - R_
+        # the title, as a pill
+        p.setFont(pill_f)
+        fm = QFontMetrics(pill_f)
+        title = fm.elidedText(self.c["title"], Qt.ElideRight, int(max(40, inner - 64 - 24)))
+        ph = fm.height() + 6
+        pw = fm.horizontalAdvance(title) + 24
+        pr = QRectF(x0, y0, pw, ph)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(LINE))
+        p.drawRoundedRect(pr, ph / 2, ph / 2)
+        p.setPen(QColor(WHITE))
+        p.drawText(pr, Qt.AlignCenter, title)
+        # the words: the question, or the answer on the back
+        foot_h = QFontMetrics(small_f).height()
+        body = QRectF(x0, y0 + ph + 8, inner, r.bottom() - B - foot_h - 8 - (y0 + ph + 8))
+        f = a_f if self.back else q_f
+        p.setFont(f)
+        p.setPen(QColor(WHITE))
+        p.drawText(
+            body,
+            Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+            fit_words(self.c["back" if self.back else "front"], f, body),
+        )
+        # when it comes back
+        p.setFont(small_f)
+        p.setPen(QColor(MUT))
+        p.drawText(
+            QRectF(x0, r.bottom() - B - foot_h, inner, foot_h), Qt.AlignLeft | Qt.AlignVCenter, back_text(self.c)
+        )
+        p.end()
+        self.cache = (key, pm)
+        return pm
+
+    def paintEvent(self, e):
+        if self.property("flipping"):
+            return  # the turning card is drawn by the flip itself
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r, k = self.card_rect(), self.lift
+        if k > 0.01:  # a soft shadow as it lifts
+            p.setPen(Qt.NoPen)
+            for i in range(3):
+                p.setBrush(QColor(0, 0, 0, int((22 - 6 * i) * k)))
+                g = 2 + i * 3
+                p.drawRoundedRect(r.adjusted(-g / 2, 4 + g, g / 2, g), 20, 20)
+        c = r.center()
+        t = QTransform()
+        t.translate(c.x(), c.y() - 4 * k)
+        if self.tx or self.ty:  # tilt toward the pointer
+            t.rotate(-self.ty * 5 * k, Qt.XAxis, 1400)
+            t.rotate(self.tx * 5 * k, Qt.YAxis, 1400)
+        t.scale(1 + 0.012 * k, 1 + 0.012 * k)
+        t.translate(-c.x(), -c.y())
+        p.setTransform(t)
+        p.drawPixmap(0, 0, self.face())
+        shape = QPainterPath()
+        shape.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 18, 18)
+        if k > 0.01:  # the light it catches, and a brighter edge
+            p.save()
+            p.setClipPath(shape)
+            g = QRadialGradient(
+                QPointF(r.left() + r.width() * (0.5 + 0.5 * self.tx), r.top() + r.height() * (0.3 + 0.5 * self.ty)),
+                r.width(),
+            )
+            g.setColorAt(0, QColor(255, 255, 255, int(22 * k)))
+            g.setColorAt(1, QColor(255, 255, 255, 0))
+            p.fillRect(r, g)
+            p.restore()
+            p.setPen(QPen(QColor(255, 255, 255, int(30 * k)), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(shape)
+        if self.born:  # a new card shimmers for a moment
+            a = time.monotonic() - self.born
+            if a < 2.6:
+                g = QLinearGradient(r.left(), r.top(), r.right(), r.bottom())
+                x = (a / 1.3) % 1
+                g.setColorAt(max(0, x - 0.15), QColor(255, 255, 255, 60))
+                g.setColorAt(x, QColor(255, 255, 255, 255))
+                g.setColorAt(min(1, x + 0.15), QColor(255, 255, 255, 60))
+                p.setPen(QPen(QBrush(g), 2))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(shape)
+            else:
+                self.born = 0.0
+        if self.hasFocus() or self.new:
+            p.setPen(QPen(QColor(WHITE), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(shape)
+        if self.underMouse() or self.hasFocus():  # the open button
+            o = self.open_rect()
+            if self.hot_open:
+                p.setPen(QPen(QColor(LINE), 1))
+                p.setBrush(QColor(RAISED))
+                p.drawRoundedRect(o, 8, 8)
+            f = QFont("Inter")
+            f.setPixelSize(round(17 * self.ui))
+            p.setFont(f)
+            p.setPen(QColor(WHITE if self.hot_open else MUT))
+            p.drawText(o, Qt.AlignCenter, "↗")
+
+    # --- motion
+    def _run(self):
+        Ticker.get().add(id(self), self._tick, 60)
+
+    def _tick(self, now, dt):
+        goal = 1.0 if (self.underMouse() or self.hasFocus()) else 0.0
+        self.lift += (goal - self.lift) * min(1.0, 14 * dt)
+        self.tx += (self.gx * goal - self.tx) * min(1.0, 12 * dt)
+        self.ty += (self.gy * goal - self.ty) * min(1.0, 12 * dt)
+        self.update()
+        settled = abs(goal - self.lift) < 0.01 and abs(self.gx * goal - self.tx) + abs(self.gy * goal - self.ty) < 0.01
+        if settled and not self.born:
+            self.lift, self.tx, self.ty = goal, self.gx * goal, self.gy * goal
+            self.update()
+            return False
+
+    def enterEvent(self, e):
+        if motion():
+            self._run()
+        self.update()
+
+    def leaveEvent(self, e):
+        self.hot_open = False
+        self.gx = self.gy = 0.0
+        if motion():
+            self._run()
+        else:
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        pt = e.position()
+        r = self.card_rect()
+        self.gx = max(-1.0, min(1.0, (pt.x() - r.center().x()) / (r.width() / 2)))
+        self.gy = max(-1.0, min(1.0, (pt.y() - r.center().y()) / (r.height() / 2)))
+        hot = self.open_rect().contains(pt)
+        if hot != self.hot_open:
+            self.hot_open = hot
+            self.setToolTip(
+                tr("Open the whole card")
+                if hot
+                else tr("Click to flip  ·  double-click to open  ·  right-click to move or delete")
+            )
+            self.update()
+        if motion():
+            self._run()
+
+    def focusInEvent(self, e):
+        self._run() if motion() else self.update()
+        super().focusInEvent(e)
+
+    def focusOutEvent(self, e):
+        self._run() if motion() else self.update()
+        super().focusOutEvent(e)
+
+    # --- what it does
     def flip(self):
         flip_anim(self, self.swap)
         if self.back:
@@ -111,15 +291,17 @@ class Tile(QFrame):
 
     def swap(self):
         self.back = not self.back
-        self.setProperty("back", self.back)
-        repolish(self)
-        self.t.setText(self.c["back"] if self.back else self.c["front"])
-        self.t.setObjectName("ta" if self.back else "tq")
-        repolish(self.t)
+        self.update()
+
+    def flipped(self):
+        self.update()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self.flip()
+            if self.open_rect().contains(e.position()):
+                self.lib.open(self.c["id"])
+            else:
+                self.flip()
 
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -139,6 +321,24 @@ class Tile(QFrame):
             self.lib.step(self, e.key())
         else:
             super().keyPressEvent(e)
+
+
+def fit_words(text, font, rect):
+    """The text, cut at a word with … if it would run past the bottom of rect when wrapped."""
+    fm = QFontMetrics(font)
+    flags = int(Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap)
+    box = rect.toAlignedRect()
+    if fm.boundingRect(box, flags, text).height() <= rect.height():
+        return text
+    words = text.split()
+    lo, hi = 1, len(words)
+    while lo < hi:  # the most words that still fit
+        mid = (lo + hi + 1) // 2
+        if fm.boundingRect(box, flags, " ".join(words[:mid]) + "…").height() <= rect.height():
+            lo = mid
+        else:
+            hi = mid - 1
+    return " ".join(words[:lo]).rstrip(",;:") + "…"
 
 
 class DeckCard(QWidget):
@@ -163,11 +363,8 @@ class DeckCard(QWidget):
         self.flying = False
         self.tx = self.ty = self.gx = self.gy = 0.0
         self.t0 = random.uniform(0, 10)
-        self.blink = 0.0
+        self.blink, self.under = 0.0, None
         self.setMouseTracking(True)
-        self.tm = QTimer(self)
-        self.tm.timeout.connect(self.tick)
-        self.tm.start(33)
         w, h = self.size()
         self.setFixedSize(w + 2 * self.PAD, h + 2 * self.PAD)
         self.setCursor(Qt.PointingHandCursor)
@@ -194,20 +391,34 @@ class DeckCard(QWidget):
     def mastered(self):
         return self.known >= 0.8 and self.n >= 3
 
-    def tick(self):
+    # --- motion, on the shared clock: smooth while you point at it, a slow idle bob otherwise
+    def showEvent(self, e):
+        Ticker.get().add(id(self), self.tick, 30)
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        Ticker.get().remove(id(self))
+        super().hideEvent(e)
+
+    def tick(self, now, dt):
+        if not motion():
+            return False
         moving = abs(self.gx - self.tx) + abs(self.gy - self.ty) > 0.002
         if moving:
-            self.tx += (self.gx - self.tx) * 0.22
-            self.ty += (self.gy - self.ty) * 0.22
-        if (
-            not motion()
-            or not self.isVisible()
-            or (not self.window().isActiveWindow() and self.lift == 0 and not moving)
-        ):
-            return
-        if self.blink <= 0 and random.random() < 0.006:
+            self.tx += (self.gx - self.tx) * min(1.0, 7 * dt)
+            self.ty += (self.gy - self.ty) * min(1.0, 7 * dt)
+        busy = moving or self.lift > 0 or self.blink > 0 or self.a.state() == QVariantAnimation.Running
+        if not busy:
+            # resting: the bob is small and slow, so a third of the frames is plenty; nothing at all while Echo
+            # isn't the window you're using, or while the deck is scrolled out of sight
+            if not self.window().isActiveWindow() or self.visibleRegion().isEmpty():
+                return
+            self.idle = getattr(self, "idle", 0) + 1
+            if self.idle % 3:
+                return
+        if self.blink <= 0 and random.random() < 0.004 * (1 if busy else 3):
             self.blink = 1.0  # now and then, a blink
-        self.blink = max(0.0, self.blink - 0.2)
+        self.blink = max(0.0, self.blink - 6 * dt)
         self.update()
 
     def ghost_box(self):
@@ -378,22 +589,30 @@ class DeckCard(QWidget):
         self.cache = (key, pm)
         return pm
 
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
+    def resting(self):
+        """The card at rest (shadow, the deck under it, its face, foil), in one image: most frames only add the ghost."""
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr, self.face_key())
+        if self.under and self.under[0] == key:
+            return self.under[1]
+        pm = QPixmap(int(self.width() * dpr), int(self.height() * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        q = QPainter(pm)
+        q.setRenderHint(QPainter.Antialiasing)
+        q.setRenderHint(QPainter.SmoothPixmapTransform)
+        q.translate(self.PAD, self.PAD)
+        self.body(q, *self.size(), 0.0)
+        q.end()
+        self.under = (key, pm)
+        return pm
+
+    def face_key(self):
         w, h = self.size()
-        k = self.lift
-        P = self.PAD
-        p.translate(P + w / 2, P + h / 2 - 8 * k)
-        p.rotate((-1.6 if self.name[:1] < "m" else 1.6) * k)
-        p.scale(1 + 0.03 * k, 1 + 0.03 * k)
-        if self.tx or self.ty:  # tilt toward the pointer, with perspective
-            t = QTransform()
-            t.rotate(-self.ty * 9, Qt.XAxis, 900)
-            t.rotate(self.tx * 9, Qt.YAxis, 900)
-            p.setTransform(t, True)
-        p.translate(-w / 2, -h / 2)
+        return (w, h, self.n, self.due, round(self.known, 2), self.exam, ui_lang(), self.back)
+
+    def body(self, p, w, h, k):
+        """Shadow, the deck under the top card, the face and the foil."""
         for i in range(4):  # soft shadow, deeper when lifted
             sp = 2 + i * (2 + 3 * k)
             p.setPen(Qt.NoPen)
@@ -403,7 +622,6 @@ class DeckCard(QWidget):
                 w * 0.08,
                 w * 0.08,
             )
-        ink, _ = self.colours()
         depth = 0 if self.n < 2 else 1 if self.n < 4 else 2 if self.n < 10 else 3
         for i in range(depth, 0, -1):  # the rest of the deck under the top card
             o = i * 2.6
@@ -412,12 +630,40 @@ class DeckCard(QWidget):
             p.setBrush(edge)
             p.drawRoundedRect(QRectF(o, o, w, h), w * 0.07, w * 0.07)
         p.drawPixmap(0, 0, self.face())
+        if self.mastered():
+            self.foil(p, w, h)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        w, h = self.size()
+        k = self.lift
+        P = self.PAD
+        if k <= 0.001 and not self.tx and not self.ty:  # at rest: one image and the ghost
+            p.drawPixmap(0, 0, self.resting())
+            p.translate(P, P)
+            if not self.flying:
+                self.draw_ghost(p, w, h)
+            if self.hasFocus():
+                p.setPen(QPen(QColor(WHITE), 2.5))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(QRectF(-4, -4, w + 8, h + 8), w * 0.09, w * 0.09)
+            return
+        p.translate(P + w / 2, P + h / 2 - 8 * k)
+        p.rotate((-1.6 if self.name[:1] < "m" else 1.6) * k)
+        p.scale(1 + 0.03 * k, 1 + 0.03 * k)
+        if self.tx or self.ty:  # tilt toward the pointer, with perspective
+            t = QTransform()
+            t.rotate(-self.ty * 9, Qt.XAxis, 900)
+            t.rotate(self.tx * 9, Qt.YAxis, 900)
+            p.setTransform(t, True)
+        p.translate(-w / 2, -h / 2)
+        self.body(p, w, h, k)
         if not self.flying:
             self.draw_ghost(p, w, h)
         shape = QPainterPath()
         shape.addRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), w * 0.07, w * 0.07)
-        if self.mastered():
-            self.foil(p, w, h)
         if k > 0.01:  # the light the card catches as it tilts
             p.save()
             p.setClipPath(shape)
@@ -463,40 +709,38 @@ class DeckCard(QWidget):
         st.quadTo(cx, cy, cx, cy - a_)
         p.fillPath(st, QBrush(g))
 
-
-def _deck_ghost(self, p, w, h):
-    """The card's ghost, alive: it bobs, its eyes follow your pointer, it blinks, and says boo when you point at its card."""
-    gw = w * 0.5
-    tilt, lx, ly, boo = self.pose
-    e = time.monotonic() + self.t0
-    bob = math.sin(e * 1.6) * gw * 0.025 if motion() else 0
-    c = self.mapFromGlobal(QCursor.pos())
-    d = QPointF(c) - QPointF(self.PAD + w / 2, self.PAD + h * 0.4)
-    n = max(1.0, QLineF(QPointF(), d).length())
-    look = (
-        (d.x() / n * min(1, n / 160), d.y() / n * min(1, n / 160)) if self.lift > 0.05 or self.hasFocus() else (lx, ly)
-    )
-    m = QTransform()
-    m.translate(w / 2, h * 0.43 + bob)
-    m.rotate(tilt * (1 - 0.6 * self.lift))
-    m.translate(-gw / 2, -gw * 0.55)
-    m.scale(gw, gw * 1.1)
-    m2 = QTransform(m)
-    m2.translate(0, 0.36 * (1 - (1 - self.blink * 0.85)))
-    m2.scale(1, 1 - self.blink * 0.85)  # squash the eyes shut for a blink
-    say = max(boo, 0.9 * self.lift)
-    if self.back:
-        mascot(p, m, look, say)
-    else:
-        dark = QLinearGradient(m.map(QPointF(0.2, 0)), m.map(QPointF(0.8, 1)))
-        dark.setColorAt(0, QColor("#3a3a40"))
-        dark.setColorAt(1, QColor("#121214"))
-        p.fillPath(m.map(GP), dark)
-        p.setBrush(QColor("#f6f5f1"))
-        mascot(p, m if self.blink == 0 else m2, look, say, body=False)
-
-
-DeckCard.draw_ghost = _deck_ghost
+    def draw_ghost(self, p, w, h):
+        """The card's ghost, alive: it bobs, its eyes follow your pointer, it blinks, and says boo when you point at its card."""
+        gw = w * 0.5
+        tilt, lx, ly, boo = self.pose
+        e = time.monotonic() + self.t0
+        bob = math.sin(e * 1.6) * gw * 0.025 if motion() else 0
+        c = self.mapFromGlobal(QCursor.pos())
+        d = QPointF(c) - QPointF(self.PAD + w / 2, self.PAD + h * 0.4)
+        n = max(1.0, QLineF(QPointF(), d).length())
+        look = (
+            (d.x() / n * min(1, n / 160), d.y() / n * min(1, n / 160))
+            if self.lift > 0.05 or self.hasFocus()
+            else (lx, ly)
+        )
+        m = QTransform()
+        m.translate(w / 2, h * 0.43 + bob)
+        m.rotate(tilt * (1 - 0.6 * self.lift))
+        m.translate(-gw / 2, -gw * 0.55)
+        m.scale(gw, gw * 1.1)
+        m2 = QTransform(m)
+        m2.translate(0, 0.36 * (1 - (1 - self.blink * 0.85)))
+        m2.scale(1, 1 - self.blink * 0.85)  # squash the eyes shut for a blink
+        say = max(boo, 0.9 * self.lift)
+        if self.back:
+            mascot(p, m, look, say)
+        else:
+            dark = QLinearGradient(m.map(QPointF(0.2, 0)), m.map(QPointF(0.8, 1)))
+            dark.setColorAt(0, QColor("#3a3a40"))
+            dark.setColorAt(1, QColor("#121214"))
+            p.fillPath(m.map(GP), dark)
+            p.setBrush(QColor("#f6f5f1"))
+            mascot(p, m if self.blink == 0 else m2, look, say, body=False)
 
 
 class Grid(QWidget):

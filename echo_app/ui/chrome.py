@@ -1,65 +1,182 @@
 """The window frame, the window buttons, the floating dock and the record button."""
 
-import math, random
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, QTimer, QVariantAnimation, Qt
-from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
+import math
+import random
+
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+    QTransform,
+)
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QToolTip, QWidget
+
 from echo_app.config import motion
 from echo_app.i18n import tr
-from echo_app.ui.art import big_ghost, dots, glyph, logo, soft, sprite
+from echo_app.ui.art import big_ghost, big_ghost_box, dots, glyph, logo, mascot, soft, sprite
+from echo_app.ui.fx import Ticker
+from echo_app.ui.streak import StreakChip
 from echo_app.ui.theme import BG, MOD, PANEL, RADIUS, TX, WHITE
 
 
 # ---------- window frame ----------
 class Frame(QWidget):
-    """The window itself: frosted tint, grain, a few faint ghosts drifting by, and a hairline edge."""
+    """The window itself: frosted tint, a fine dot grid, a hairline edge, and Echo's ghosts living behind the pages.
+
+    The ghosts drift at different depths (nearer ones bigger, brighter and faster, shifting more as your pointer moves),
+    shy away from your pointer and watch it, and blink now and then. They react to what you do: they gather round the
+    record button and pulse with your voice while Echo listens, circle slowly while it thinks, and hop when you get a
+    card right. The big ghost in the corner follows your pointer with its eyes.
+
+    Only the little patches the ghosts move through are repainted, on the shared clock, at a lower rate when Echo
+    isn't the window you're using. Motion effects off: they stay still."""
+
+    N = 6
 
     def __init__(self, win):
         super().__init__()
         self.win = win
-        self.t = 0.0
         self.cache = None
         self.noise = dots()
+        self.setMouseTracking(True)
+        self.mode, self.level, self.t = "idle", 0.0, 0.0
         rnd = random.Random(7)
-        self.gh = [
-            dict(
-                x=rnd.random(),
-                y=rnd.random(),
-                w=rnd.choice((22, 30, 40)),
-                sp=rnd.uniform(0.25, 0.6),
-                ph=rnd.uniform(0, 6.28),
-                a=rnd.randint(22, 34),
+        self.gh = []
+        for i in range(self.N):
+            d = 0.35 + 0.65 * (i / (self.N - 1))  # depth: far (small, faint) to near
+            self.gh.append(
+                dict(
+                    nx=rnd.uniform(0.04, 0.9),
+                    ny=rnd.uniform(0.12, 0.8),
+                    d=d,
+                    ph=rnd.uniform(0, 6.28),
+                    sp=rnd.uniform(0.18, 0.4),
+                    x=None,
+                    y=None,
+                    vx=0.0,
+                    vy=0.0,
+                    hop=0.0,
+                    hv=0.0,
+                    spin=0.0,
+                    look=QPointF(),
+                    blink=0.0,
+                    next_blink=rnd.uniform(1, 6),
+                    slot=rnd.uniform(0, 6.28),
+                )
             )
-            for _ in range(3)
-        ]
-        tm = QTimer(self)
-        tm.timeout.connect(self.tick)
-        tm.start(50)
+        self.eye = QPointF()  # where the big ghost is looking, eased
+        self.eye_blink, self.eye_next, self.eye_rect = 0.0, 4.0, QRectF()
+        Ticker.get().add(("frame", id(self)), self.tick, 30)
 
-    def spot(self, g):
-        return QRectF(
-            g["x"] * self.width() + math.sin(self.t * g["sp"] + g["ph"]) * 24,
-            g["y"] * self.height() + math.cos(self.t * g["sp"] * 0.8 + g["ph"]) * 30,
-            g["w"],
-            g["w"] * 1.1,
+    # --- what Echo is doing
+    def set_mode(self, mode, level=0.0):
+        """idle, listen (with your voice level 0..1) or think."""
+        self.mode, self.level = mode, level
+
+    def cheer(self, big=False):
+        """Every ghost hops, the near ones higher; big: they spin too."""
+        for g in self.gh:
+            g["hv"] -= (260 + 220 * g["d"]) * (1.3 if big else 1.0) * random.uniform(0.8, 1.1)
+            if big:
+                g["spin"] = random.choice((-1, 1)) * 360
+
+    def size_of(self, g):
+        return (16 + 30 * g["d"]) * max(1.0, min(self.width() / 1160, 1.8))
+
+    def rect_of(self, g):
+        w = self.size_of(g)
+        return QRectF(g["x"] - w / 2, g["y"] + g["hop"] - w * 0.6, w, w * 1.1).adjusted(-3, -3, 3, 3)
+
+    def paused(self):
+        w = self.win
+        return (
+            not w.isVisible()
+            or w.isMinimized()
+            or w.collapsed
+            or w.resizing()
+            or (getattr(w, "over", None) is not None and w.over.isVisible())
         )
 
-    def tick(self):
-        """Repaint only the little patches the ghosts move through, not the whole window."""
-        if (
-            not self.win.isVisible()
-            or self.win.isMinimized()
-            or self.win.collapsed
-            or self.win.resizing()
-            or not motion()
-        ):
+    def tick(self, now, dt):
+        if self.paused() or not motion():
             return
-        if getattr(self.win, "over", None) is not None and self.win.over.isVisible():
-            return  # hidden behind the welcome / shortcuts
-        old = [self.spot(g) for g in self.gh]
-        self.t += 0.05
-        for a, g in zip(old, self.gh):
-            self.update(a.united(self.spot(g)).adjusted(-2, -2, 2, 2).toAlignedRect())
+        active = self.win.isActiveWindow()
+        if not active and now % 0.25 > dt:  # in the background: a few slow frames a second
+            return
+        self.t += dt if active else dt * 0.5
+        W, H = self.width(), self.height()
+        ptr = QPointF(self.mapFromGlobal(QCursor.pos()))
+        inside = self.rect().contains(ptr.toPoint())
+        rec = None
+        if self.mode == "listen" and getattr(self.win, "dk", None):
+            rec = QPointF(self.win.dk.rec.mapTo(self, self.win.dk.rec.rect().center()))
+        dirty = QRectF()
+        for i, g in enumerate(self.gh):
+            if g["x"] is None:
+                g["x"], g["y"] = g["nx"] * W, g["ny"] * H
+            old = self.rect_of(g)
+            d, e = g["d"], self.t * g["sp"] + g["ph"]
+            tx = g["nx"] * W + (math.sin(e) * 46 + math.sin(e * 0.37 + 2.1) * 70) * d
+            ty = g["ny"] * H + (math.cos(e * 0.8) * 30 + math.sin(e * 0.53 + 1.3) * 44) * d
+            if inside:  # nearer ghosts shift more as you move: depth
+                tx -= (ptr.x() - W / 2) * 0.05 * d
+                ty -= (ptr.y() - H / 2) * 0.04 * d
+            if rec is not None:  # listening: they gather round the record button, pulsing with your voice
+                a = g["slot"] + self.t * 0.4
+                rr = 110 + 46 * i + 30 * self.level
+                tx, ty = rec.x() + math.cos(a) * rr * 1.6, rec.y() - 60 - abs(math.sin(a)) * rr * 0.55
+            elif self.mode == "think":  # thinking: a slow circle round the middle
+                a = self.t * 0.7 + i * 2 * math.pi / self.N
+                tx, ty = W / 2 + math.cos(a) * W * 0.3, H * 0.45 + math.sin(a) * H * 0.22
+            k, damp = (7.0, 4.2) if self.mode != "idle" else (2.2, 2.6)
+            if inside:  # shy: they drift away from your pointer
+                dx, dy = g["x"] - ptr.x(), g["y"] - ptr.y()
+                dist = max(1.0, math.hypot(dx, dy))
+                if dist < 130:
+                    push = (130 - dist) * 9
+                    g["vx"] += dx / dist * push * dt
+                    g["vy"] += dy / dist * push * dt
+            g["vx"] += ((tx - g["x"]) * k - g["vx"] * damp) * dt
+            g["vy"] += ((ty - g["y"]) * k - g["vy"] * damp) * dt
+            g["x"] += g["vx"] * dt
+            g["y"] += g["vy"] * dt
+            g["hv"] += (-g["hop"] * 60 - g["hv"] * 7) * dt  # the hop springs back
+            g["hop"] += g["hv"] * dt
+            g["spin"] *= max(0.0, 1 - 5 * dt)
+            target = (ptr - QPointF(g["x"], g["y"])) if inside else QPointF(g["vx"], g["vy"])
+            n = max(1.0, math.hypot(target.x(), target.y()))
+            want = QPointF(target.x() / n, target.y() / n) * min(1.0, n / 140)
+            g["look"] += (want - g["look"]) * min(1.0, 6 * dt)
+            g["next_blink"] -= dt
+            if g["next_blink"] <= 0:
+                g["blink"], g["next_blink"] = 1.0, random.uniform(2.5, 7)
+            g["blink"] = max(0.0, g["blink"] - dt * 7)
+            dirty = dirty.united(old).united(self.rect_of(g))
+        self.update(dirty.toAlignedRect())
+        # the big ghost's eyes
+        want = QPointF()
+        if inside and not self.eye_rect.isNull():
+            c = self.eye_rect.center()
+            v = ptr - c
+            n = max(1.0, math.hypot(v.x(), v.y()))
+            want = QPointF(v.x() / n, v.y() / n) * min(1.0, n / 300)
+        moved = abs(want.x() - self.eye.x()) + abs(want.y() - self.eye.y()) > 0.01
+        self.eye += (want - self.eye) * min(1.0, 5 * dt)
+        self.eye_next -= dt
+        if self.eye_next <= 0:
+            self.eye_blink, self.eye_next = 1.0, random.uniform(3, 8)
+        blinking = self.eye_blink > 0
+        self.eye_blink = max(0.0, self.eye_blink - dt * 6)
+        if (moved or blinking) and not self.eye_rect.isNull():
+            self.update(self.eye_rect.toAlignedRect())
 
     def invalidate(self):
         self.cache = None
@@ -96,9 +213,16 @@ class Frame(QWidget):
         vig.setColorAt(1, QColor(0, 0, 0, 70))
         p.fillPath(path, vig)
         p.setClipPath(path)
-        bg = big_ghost(min(self.height() * 0.95, self.width() * 0.36, 720), dpr)
+        h = min(self.height() * 0.95, self.width() * 0.36, 720)
+        bg = big_ghost(h, dpr, face=False)
         bw, bh = bg.width() / dpr, bg.height() / dpr
-        p.drawPixmap(QPointF(self.width() - bw * 0.86, self.height() - bh * 0.7), bg)  # peeking up from the lower right
+        at = QPointF(self.width() - bw * 0.86, self.height() - bh * 0.7)  # peeking up from the lower right
+        p.drawPixmap(at, bg)
+        x, y, gw, gh = big_ghost_box(h)
+        self.big = QTransform()
+        self.big.translate(at.x() + x, at.y() + y)
+        self.big.scale(gw, gh)
+        self.eye_rect = self.big.mapRect(QRectF(0.2, 0.18, 0.62, 0.48))
         p.fillRect(self.rect(), QBrush(self.noise))
         p.setClipping(False)
         p.setPen(QPen(QColor(255, 255, 255, 56), 1))
@@ -115,11 +239,40 @@ class Frame(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setClipPath(self.shape())
         p.setClipRect(e.rect(), Qt.IntersectClip)
+        area = QRectF(e.rect())
+        if self.eye_rect.intersects(area):  # the big ghost's eyes, looking at your pointer
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 34))
+            mascot(p, self.big, (self.eye.x(), self.eye.y()), body=False, blink=self.eye_blink)
         for g in self.gh:
-            r = self.spot(g)
-            if r.intersects(QRectF(e.rect())):
-                p.setOpacity(g["a"] / 255)
-                p.drawPixmap(r.topLeft(), sprite(g["w"], PANEL, line=True))
+            if g["x"] is None:
+                continue
+            r = self.rect_of(g)
+            if not r.intersects(area):
+                continue
+            w = self.size_of(g)
+            a = (12 + 24 * g["d"]) / 255
+            if self.mode == "listen":
+                a *= 1.3 + 1.4 * self.level
+            p.setOpacity(min(0.5, a))
+            p.save()
+            p.translate(g["x"], g["y"] + g["hop"])
+            p.rotate(max(-14, min(14, g["vx"] * 0.06)) + g["spin"])
+            p.drawPixmap(QPointF(-w / 2, -w * 0.55), sprite(w, PANEL, line=True, face=False))
+            m = QTransform()
+            m.translate(-w / 2 + 1, -w * 0.55 + 1)
+            m.scale(w - 2, (w - 2) * 1.1)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255))
+            mascot(
+                p,
+                m,
+                (g["look"].x(), g["look"].y()),
+                body=False,
+                blink=g["blink"],
+                boo=self.level if self.mode == "listen" else 0.0,
+            )
+            p.restore()
 
 
 # ---------- window chrome: window buttons, the floating dock, the record button ----------
@@ -250,6 +403,17 @@ class Lens(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(255, 255, 255))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        for i in self.dock.badges:  # a dot on a tab that's waiting for you
+            b = self.dock.g.button(i)
+            if b is None:
+                continue
+            g = QRectF(b.geometry())
+            c = QPointF(g.left() + 35, g.top() + 10)
+            on_lens = i == self.dock.cur
+            p.setBrush(QColor(18, 18, 20) if on_lens else QColor(255, 255, 255))
+            p.setPen(QPen(QColor(255, 255, 255) if on_lens else QColor(34, 34, 38), 2))
+            p.drawEllipse(c, 4.5, 4.5)
 
 
 class Dock(QWidget):
@@ -264,6 +428,7 @@ class Dock(QWidget):
         self.setFixedHeight(self.H)
         self.anim = None
         self.cur = 0
+        self.badges = set()
         h = QHBoxLayout(self)
         h.setContentsMargins(18, self.TOP + 6, 18, self.H - self.TOP - 56 + 6)
         h.setSpacing(2)
@@ -316,6 +481,12 @@ class Dock(QWidget):
         self.anim.valueChanged.connect(lambda _: self.lens.update())
         self.anim.start()
 
+    def badge(self, i, on):
+        """Show or hide a dot on tab i."""
+        if on != (i in self.badges):
+            self.badges ^= {i}
+            self.lens.update()
+
     def resizeEvent(self, e):
         self.lens.setGeometry(self.rect())
         super().resizeEvent(e)
@@ -328,7 +499,8 @@ class Dock(QWidget):
         path.addRoundedRect(r, 28, 28)
         p.save()
         p.translate(0, 7)
-        soft(p, path, QColor(0, 0, 0, 150), max(self.width(), self.height()) + 8, 8)
+        size = max(self.width(), self.height()) + 8
+        soft(p, path, QColor(0, 0, 0, 150), size, 8, key=("dock", self.width(), self.height()))
         p.restore()
         p.fillPath(path, QColor(34, 34, 38, 238))
         sheen = QLinearGradient(0, r.top(), 0, r.bottom())
@@ -353,18 +525,15 @@ class RecordButton(QPushButton):
         self.setFocusPolicy(Qt.NoFocus)
         self.live = self.busy = False
         self.lv, self.t, self.sec = 0.0, 0.0, 0
-        self.tm = QTimer(self)
-        self.tm.timeout.connect(self.tick)
         self.state()
 
     def state(self, live=False, busy=False, lv=0.0, sec=0):
         self.live, self.busy, self.sec = live, busy, sec
         self.lv = self.lv * 0.45 + lv * 0.55 if live else 0.0
-        (
-            self.tm.start(33)
-            if (live or busy) and not self.tm.isActive()
-            else self.tm.stop() if not (live or busy) else None
-        )
+        if live or busy:
+            Ticker.get().add(id(self), self.tick, 30)
+        else:
+            Ticker.get().remove(id(self))
         self.setToolTip(
             f"{tr('Stop')}  ·  {sec // 60}:{sec % 60:02d}"
             if live
@@ -372,8 +541,8 @@ class RecordButton(QPushButton):
         )
         self.update()
 
-    def tick(self):
-        self.t += 0.033
+    def tick(self, now, dt):
+        self.t += dt
         self.update()
 
     def enterEvent(self, e):
@@ -392,7 +561,7 @@ class RecordButton(QPushButton):
         disc.addEllipse(c, R, R)
         p.save()
         p.translate(0, 7)
-        soft(p, disc, QColor(0, 0, 0, 150), max(self.width(), self.height()) + 8, 8)
+        soft(p, disc, QColor(0, 0, 0, 150), max(self.width(), self.height()) + 8, 8, key=("rec", self.width()))
         p.restore()
         if self.live:  # rings that swell with your voice
             for i in range(2):
@@ -441,6 +610,8 @@ class Toolbar(QWidget):
         h.addStretch()
         self.pin = Pin(win.pin)
         self.pin.toggled.connect(win.set_pin)
+        self.streak = StreakChip(win)
+        h.addWidget(self.streak)
         hb = QPushButton(tr("?"))
         hb.setObjectName("open")
         hb.setFixedSize(34, 32)

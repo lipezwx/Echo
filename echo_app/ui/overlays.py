@@ -217,6 +217,28 @@ class Hello(Overlay):
             mr.addWidget(b, 1)
             b.clicked.connect(lambda _=False, m=k: S.setValue("mode", m))
         bv.addLayout(mr)
+        bv.addSpacing(8)
+        bv.addWidget(L("Your daily goal", "label", False))
+        gr = QHBoxLayout()
+        gr.setSpacing(8)
+        self.goals = QButtonGroup(self.step2)
+        for name, xp, about in (
+            ("Casual", 10, "1 card a day"),
+            ("Regular", 30, "3 cards a day"),
+            ("Serious", 50, "5 cards a day"),
+            ("Intense", 100, "10 cards a day"),
+        ):
+            b = QPushButton(f"{tr(name)}  ·  {tr(about)}")
+            b.setObjectName("chip")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setChecked(self.win.progress.goal == xp)
+            b.clicked.connect(lambda _=False, xp=xp: self.win.progress.set_goal(xp))
+            self.goals.addButton(b)
+            gr.addWidget(b)
+        gr.addStretch()
+        bv.addLayout(gr)
+        bv.addWidget(L("Review one card a day to keep your streak. The goal is how much you'd like to do.", "is"))
         lv.addWidget(box, 0, Qt.AlignHCenter)
         lv.addSpacing(8)
         self.go = QPushButton(tr("Start using Echo"))
@@ -225,7 +247,7 @@ class Hello(Overlay):
         self.go.clicked.connect(self.done)
         self.go.setMinimumWidth(240)
         lv.addWidget(self.go, 0, Qt.AlignHCenter)
-        n = L("You can change both later in Settings.", "is", False)
+        n = L("You can change all of this later in Settings.", "is", False)
         n.setAlignment(Qt.AlignCenter)
         lv.addWidget(n)
         self.sfx = QGraphicsOpacityEffect(self.step2)
@@ -375,7 +397,17 @@ class Hello(Overlay):
         aim = self.ptr if self.aim is not None and now - self.moved < 2.6 else self.pos + self.vel * 0.3
         d = aim - self.pos
         n = max(1.0, QLineF(QPointF(0, 0), d).length())
-        mascot(p, t, (d.x() / n * min(1, n / 120), d.y() / n * min(1, n / 120)), self.boo)
+        mascot(
+            p,
+            t,
+            (d.x() / n * min(1, n / 120), d.y() / n * min(1, n / 120)),
+            self.boo,
+            costume=(
+                self.win.progress.costume
+                if self.win.progress.costume_ok(self.win.progress.costume, self.win.is_pro())
+                else None
+            ),
+        )
 
     def backdrop(self):
         """The dark cover and its soft light, drawn once per size."""

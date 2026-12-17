@@ -1,15 +1,18 @@
 """Today: the card you're closest to forgetting."""
 
 import datetime
+
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
 from echo_app.ai.cards import grade
+from echo_app.config import motion
 from echo_app.i18n import day_text, tr
 from echo_app.jobs import Job
 from echo_app.speech import vocab
 from echo_app.srs import back_in, daily_card, due_cards, exam_in, group_of, next_exam, today_iso, when
-from echo_app.ui.fx import flip_anim
+from echo_app.ui.fx import CardExit, flip_anim, rise_in
+from echo_app.ui.streak import GoalBar, Stat
 from echo_app.ui.recorder import Recorder
 from echo_app.ui.widgets import Col, L, MiniMic, QA, caps, how_it_works, link
 from echo_app.ui.util import repolish, wipe
@@ -133,7 +136,9 @@ class Today(QWidget):
             return cur
         return q[0]
 
-    def refresh(self, cards, skip=False):
+    def refresh(self, cards, skip=False, entering=False):
+        """Show today's card. entering: the card arrives with a little rise (after you rated the one before)."""
+        self.goalbar = None
         if self.rec.on:
             self.rec.cancel()
             self.win.rec_ui()
@@ -156,6 +161,9 @@ class Today(QWidget):
             self.all_done(cards, d)
             return
         self.last = c["id"]
+        self.goalbar = GoalBar(self.win)
+        self.left.addWidget(self.goalbar)
+        self.left.addSpacing(4)
         pool = self.pool(cards)
         due = len(due_cards(pool))
         hr = datetime.datetime.now().hour
@@ -235,6 +243,8 @@ class Today(QWidget):
         self.left.addLayout(foot)
         self.think()
         QTimer.singleShot(0, self.flipw.setFocus)
+        if entering:
+            rise_in(self.flipw)
 
     def think(self):
         """Before the flip: a calm reminder to answer first, instead of the answer's explanation."""
@@ -370,9 +380,15 @@ class Today(QWidget):
         self.flipw.flip() if not self.flipw.back else self.reveal()
 
     def grade(self, knew):
+        """1 / 2 or the buttons: the card flies off (tossed away when you knew it, a shake and a drop when not yet),
+        and the next one rises in."""
         if self.c and self.shown:
             self.extra = False
-            self.win.rate(self.c["id"], knew)
+            btn = self.yes if knew else self.no
+            at = self.win.fxl.at(btn) if btn.isVisible() else None
+            if self.isVisible() and motion():
+                CardExit(self.win.fr, self.flipw, knew)
+            self.win.rate(self.c["id"], knew, said=bool(self.said), at=at)
 
     def skip(self):
         if self.c and not self.extra and len(due_cards(self.pool(self.win.cards))) > 1:
@@ -388,16 +404,19 @@ class Today(QWidget):
         self.refresh(self.win.cards)
 
     def all_done(self, cards, d):
-        """Nothing due: say so, say when the next card comes back, and offer one more for practice."""
+        """Nothing due: the session's numbers (cards, how many you knew, XP, the streak), when the next card comes
+        back, and one more for practice, which still counts toward your goal."""
         pool = self.pool(cards)
         nxt = min(pool, key=lambda c: str(c.get("due", "")))
         n = back_in(nxt) or 0
+        pg = self.win.progress
+        day = pg.day()
         if self.deck:
             self.left.addWidget(L(tr("Studying {g}", g=tr(self.deck)), "hand", False))
             self.left.addWidget(L(d, "over"))
             self.left.addWidget(L(tr("You've seen every card in {g} that's due.", g=tr(self.deck)), "h1"))
         else:
-            self.left.addWidget(L("All done", "hand", False))
+            self.left.addWidget(L("Session complete" if day["reviews"] else "All done", "hand", False))
             self.left.addWidget(L(d, "over"))
             self.left.addWidget(L("You've seen every card that's due.", "h1"))
         self.left.addWidget(
@@ -406,20 +425,45 @@ class Today(QWidget):
                 "body",
             )
         )
+        if day["reviews"]:  # today's numbers, counting up
+            stats = QHBoxLayout()
+            stats.setSpacing(12)
+            stats.setContentsMargins(0, 8, 0, 4)
+            right = round(100 * day["right"] / day["reviews"])
+            for value, label, kind in (
+                (str(day["reviews"]), tr("cards today"), None),
+                (f"{right}%", tr("you knew"), None),
+                (str(day["xp"]), tr("XP today"), None),
+                (str(pg.streak), tr("day streak"), "streak"),
+            ):
+                stats.addWidget(Stat(value, label, kind), 1)
+            self.left.addLayout(stats)
         row = QHBoxLayout()
         row.setSpacing(16)
         row.setContentsMargins(0, 8, 0, 0)
-        b = QPushButton(tr("Make a new card"))
+        short = max(0, pg.goal - pg.xp_today())
+        b = QPushButton(tr("Practice one more") if short else tr("Make a new card"))
         b.setObjectName("pri")
         b.setCursor(Qt.PointingHandCursor)
-        b.clicked.connect(lambda: self.win.go(1))
+        b.clicked.connect(self.more if short else lambda: self.win.go(1))
         row.addWidget(b)
-        row.addWidget(link("Practice one more", self.more))
+        if short:
+            row.addWidget(L(tr("{x} XP to your daily goal", x=short), "mut", False))
+            row.addWidget(link("Make a new card", lambda: self.win.go(1)))
+        else:
+            row.addWidget(link("Practice one more", self.more))
         if self.deck:
             row.addWidget(link("All decks  ↩", self.leave_deck))
         row.addStretch()
         self.left.addLayout(row)
         self.left.addStretch()
+        self.right.v.addSpacing(16)
+        self.right.section("Your progress")
+        self.right.v.addWidget(GoalBar(self.win))
+        self.right.v.addSpacing(8)
+        self.right.v.addWidget(
+            link("See your streak, achievements and your ghost's outfits  →", self.win.show_progress)
+        )
 
     def first_time(self, d):
         """No cards yet: what Echo is, in three steps, and the way to start."""

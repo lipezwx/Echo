@@ -5,7 +5,7 @@ from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
-from echo_app import VERSION
+from echo_app import VERSION, pro
 from echo_app.ai.engines import (
     AGENT_APPS,
     CLOUD,
@@ -25,6 +25,7 @@ from echo_app.config import S, cfg, log, motion
 from echo_app.translations import UI_LANGS
 from echo_app.i18n import tr, ui_lang
 from echo_app.jobs import Job
+from echo_app.progress import GOALS
 from echo_app.speech import LANGS
 from echo_app.srs import group_mode, study_mode
 from echo_app.ui.platform import DAILY, autostart
@@ -245,6 +246,39 @@ class Setup(QWidget):
             link("Show the notification now", lambda: self.win.notify_today(force=True)),
             pad=(24, 16, 24, 8),
         )
+        # --- the daily goal and the streak
+        a.section("Daily goal and streak")
+        self.goal = QComboBox()
+        for name, xp in GOALS:
+            self.goal.addItem(f"{tr(name)}  ·  {xp} XP", xp)
+        self.goal.setCurrentIndex(max(0, self.goal.findData(self.win.progress.goal)))
+        self.goal.currentIndexChanged.connect(lambda _: self.win.set_goal(self.goal.currentData()))
+        self.nudge = Switch(cfg("streak_remind", "1") != "0")
+        self.nudge.toggled.connect(lambda on: S.setValue("streak_remind", "1" if on else "0"))
+        self.hour = QComboBox()
+        for h in range(17, 23):
+            self.hour.addItem(f"{h}:00", h)
+        self.hour.setCurrentIndex(max(0, self.hour.findData(int(cfg("streak_hour", "19") or 19))))
+        self.hour.currentIndexChanged.connect(lambda _: S.setValue("streak_hour", str(self.hour.currentData())))
+        hr = QWidget()
+        hl = QHBoxLayout(hr)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.addWidget(L("Remind me from", "label", False))
+        hl.addWidget(self.hour)
+        hl.addStretch()
+        a.card(
+            L("XP to earn each day", "label"),
+            self.goal,
+            row(
+                "Streak reminder",
+                "In the evening, if you haven't reviewed a card yet, Echo reminds you so your streak keeps going. "
+                "Needs Echo in the tray.",
+                self.nudge,
+            ),
+            hr,
+            link("See your progress", self.win.show_progress),
+            pad=(24, 16, 24, 8),
+        )
         # --- look and feel
         a.section("Look and feel")
         self.glass = Switch(cfg("glass", "1") != "0")
@@ -378,6 +412,15 @@ class Setup(QWidget):
             self.regroup,
             pad=(24, 16, 24, 8),
         )
+        # --- Echo Pro: only once there's a store to buy it from
+        if pro.available():
+            b.section("Echo Pro")
+            self.pro_box = QWidget()
+            self.pro_v = QVBoxLayout(self.pro_box)
+            self.pro_v.setContentsMargins(0, 0, 0, 0)
+            self.pro_v.setSpacing(8)
+            b.card(self.pro_box, pad=(24, 16, 24, 16))
+            self.fill_pro()
         self.sync()
         for lbl in self.findChildren(QLabel):
             if "href" in lbl.text():
@@ -390,6 +433,69 @@ class Setup(QWidget):
         bar.addWidget(link("Shortcuts and gestures", self.win.help))
         bar.addWidget(link("Show the welcome again", self.win.welcome))
         v.addLayout(bar)
+
+    def fill_pro(self, msg=""):
+        """Echo Pro's card: what it adds and how to get it, or that it's on."""
+        wipe(self.pro_v)
+        if pro.active():
+            self.pro_v.addWidget(L("Echo Pro is on. Thank you for keeping Echo going.", "body"))
+            self.pro_v.addWidget(L("Every outfit for your ghost, up to 5 streak freezes, and streak repair.", "mut"))
+            self.pro_v.addWidget(link("Turn off Pro on this computer (to move it to another one)", self.pro_off))
+            return
+        self.pro_v.addWidget(L("Everything you use today stays free. Pro adds extras and keeps Echo going:", "body"))
+        for line in (
+            "Every outfit for your ghost, right away",
+            "Up to 5 streak freezes instead of 2",
+            "Repair a streak you lost in the last 3 days",
+        ):
+            self.pro_v.addWidget(L("•  " + tr(line), "mut"))
+        get = QPushButton(tr("Get Echo Pro"))
+        get.setObjectName("pri")
+        get.setCursor(Qt.PointingHandCursor)
+        get.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(pro.CHECKOUT_URL)))
+        self.pro_key = QLineEdit()
+        self.pro_key.setEchoMode(QLineEdit.Password)
+        self.pro_key.setPlaceholderText(tr("Paste your license key"))
+        self.pro_key.returnPressed.connect(self.pro_on)
+        act = QPushButton(tr("Activate"))
+        act.setCursor(Qt.PointingHandCursor)
+        act.clicked.connect(self.pro_on)
+        r = QHBoxLayout()
+        r.setSpacing(8)
+        r.addWidget(self.pro_key, 1)
+        r.addWidget(act)
+        self.pro_v.addWidget(get, 0, Qt.AlignLeft)
+        self.pro_v.addLayout(r)
+        self.pro_msg = L(msg, "is")
+        self.pro_msg.setVisible(bool(msg))
+        self.pro_v.addWidget(self.pro_msg)
+
+    def pro_on(self):
+        key = self.pro_key.text()
+        self.pro_msg.setText(tr("Checking the key…"))
+        self.pro_msg.show()
+        self._pj = Job(pro.activate, key)
+
+        def done(r):
+            ok, why = r
+            if ok:
+                self.win.toast("Echo Pro is on. Thank you!")
+                self.win.fxl.confetti(80)
+                self.win.dress()
+            self.fill_pro("" if ok else tr(why))
+
+        self._pj.ok.connect(done)
+        self._pj.fail.connect(
+            lambda e: self.fill_pro(tr("Couldn't reach the store. Check your internet and try again."))
+        )
+        self._pj.start()
+
+    def pro_off(self):
+        self._pj = Job(pro.deactivate)
+        self._pj.ok.connect(
+            lambda _: (self.fill_pro(), self.win.dress(), self.win.toast("Echo Pro is off on this computer"))
+        )
+        self._pj.start()
 
     def row(self, title, sub, sw):
         """A setting with a name, a line saying what it does, and a switch."""

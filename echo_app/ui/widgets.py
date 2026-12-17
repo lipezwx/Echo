@@ -73,8 +73,12 @@ def how_it_works(row=False):
         col = QVBoxLayout()
         col.setSpacing(4)
         col.addWidget(L(t, "ct", False))
-        col.addWidget(L(sub, "cs"))
+        s = L(sub, "cs")
+        col.addWidget(s)
         if row:
+            # side by side, a wrapped line can be measured short at some widths and cut off: keep room for three
+            s.ensurePolished()
+            s.setMinimumHeight(s.fontMetrics().lineSpacing() * 3 + 4)
             col.addStretch()
         it.addWidget(n, 0, Qt.AlignTop)
         it.addLayout(col, 1)
@@ -111,10 +115,13 @@ class QA(QWidget):
 
 
 class Mic(Anim, QWidget):
-    """The ghost button. Rings pulse with your voice while recording; it spins while thinking."""
+    """The ghost button. Rings pulse with your voice while recording; it spins while thinking. The ghost wears the
+    outfit you picked, smiles once your daily goal is done, and looks a little worried late in the day when your
+    streak is waiting for you."""
 
     pressed, released = Signal(), Signal()
     SZ = 180
+    costume, mood = "none", None  # set by the window from your progress
 
     def __init__(self):
         super().__init__()
@@ -131,6 +138,9 @@ class Mic(Anim, QWidget):
 
     def tick(self):
         self.t += 0.06
+        self.blink = max(0.0, getattr(self, "blink", 0.0) - 0.25)
+        if self.blink <= 0 and math.sin(self.t * 0.9) > 0.999:
+            self.blink = 1.0
         if self.on or self.busy or motion():
             self.update()
 
@@ -173,9 +183,16 @@ class Mic(Anim, QWidget):
             p.setPen(Qt.NoPen)
             p.fillPath(m.map(GP), QColor(BG))
             p.setBrush(QColor(WHITE))
-            mascot(p, m, look, min(1.0, self.lv * 2.2), body=False)
+            mascot(p, m, look, min(1.0, self.lv * 2.2), body=False, costume=self.costume)
         else:
-            mascot(p, m, look)
+            mascot(
+                p,
+                m,
+                look,
+                mood=None if self.busy else self.mood,
+                blink=getattr(self, "blink", 0.0),
+                costume=self.costume,
+            )
 
 
 class Switch(QPushButton):
