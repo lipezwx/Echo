@@ -193,8 +193,10 @@ jobs:
           if-no-files-found: error
 
   release:
+    # Some days GitHub has no Mac free and cancels that build after 15 minutes. Windows and Linux go out anyway;
+    # "Re-run failed jobs" later builds the .dmg and adds it to the same release.
     needs: build
-    if: github.event_name != 'pull_request'
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -205,6 +207,11 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: Windows and Linux are the minimum
+        run: |
+          ls -la out
+          test -f out/echo-installer-windows.exe && test -f out/echo-installer-linux.run
+          test -f out/echo-installer-macos.dmg || echo "::warning::No .dmg this time: use Re-run failed jobs to add it."
       - name: Publish release
         id: pub
         continue-on-error: true

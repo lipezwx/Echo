@@ -194,3 +194,50 @@ def test_reminder_and_fold(win):
     win.toast("hello", action=("Show", lambda: None))
     pump(0.1)
     assert win.tl.isVisible()
+
+
+@pytest.mark.parametrize("lang", ["en", "pt", "es"])
+def test_the_whole_question_and_answer_fit_the_card(win, lang, monkeypatch):
+    """At the size Echo opens with, a card is about 476 x 179: long questions and answers must not be cut off."""
+    from echo_app import i18n
+    from echo_app.ui.today import Flip
+
+    monkeypatch.setitem(i18n._UI, "lang", lang)
+    monkeypatch.setattr("echo_app.ui.fx.motion", lambda: False)
+    for words in (3, 9, 16, 24):
+        f = Flip({"front": "question " * words, "back": "answers " * words})
+        f.resize(476, 179)
+        f.show()
+        pump(0.03)
+        for _side in ("question", "answer"):
+            assert f.t.heightForWidth(f.t.width()) <= f.t.height(), (lang, words, _side)
+            f.flip()
+            pump(0.03)
+        f.deleteLater()
+
+
+def test_progress_shows_all_of_this_week_at_the_opening_size(win):
+    """The right column can't scroll sideways, so anything wider than it (today's bar, the last medals) is lost."""
+    from echo_app.ui.widgets import Col
+
+    win.resize(1160, 620)
+    win.show_progress()
+    pump(0.3)
+    col = win.over.findChild(Col)
+    assert col.widget().width() <= col.viewport().width()
+    win.over.close_()
+    pump(0.6)
+
+
+def test_the_greeting_leaves_when_the_title_needs_its_place(win):
+    win.resize(1160, 620)
+    win.welcome()
+    pump(0.2)
+    hello = win.over
+    assert hello.greeting(1.0)[1] == 1
+    hello.next()
+    pump(1.0)
+    mid, solid = hello.greeting(1.0)
+    assert solid == 0 or mid + hello.word_size() * 0.5 <= hello.step2.y()
+    hello.done()
+    pump(0.6)
