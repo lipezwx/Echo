@@ -116,6 +116,20 @@ SAMPLE = [  # title, topic, question, answer, why
 ]
 
 
+DEEPER = {  # the "go deeper" questions of the cards the pictures open
+    "Photosynthesis": [
+        {"q": "Where does it happen?", "a": "In the chloroplasts."},
+        {"q": "Why do plants need it?", "a": "It's how they make their food."},
+        {"q": "Where do you see it?", "a": "Leaves turning toward light."},
+    ],
+    "Compound interest": [
+        {"q": "What makes it grow faster?", "a": "More time, and interest added more often."},
+        {"q": "When does it work against you?", "a": "When you're the one who owes, as on a credit card."},
+        {"q": "Where do you see it?", "a": "Savings accounts, loans and credit cards."},
+    ],
+}
+
+
 def sample_cards():
     today = time.strftime("%Y-%m-%d")
     out = []
@@ -130,11 +144,7 @@ def sample_cards():
             "front": front,
             "back": back,
             "reasoning": why,
-            "questions": [
-                {"q": "Where does it happen?", "a": "In the chloroplasts."},
-                {"q": "Why do plants need it?", "a": "It's how they make their food."},
-                {"q": "Where do you see it?", "a": "Leaves turning toward light."},
-            ],
+            "questions": DEEPER.get(title, DEEPER["Photosynthesis"]),
         }
         if i % 6:
             later = (datetime.date.today() + datetime.timedelta(days=2 + i % 9)).isoformat()
