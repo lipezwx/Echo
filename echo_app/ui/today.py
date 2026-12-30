@@ -2,7 +2,7 @@
 
 import datetime
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
 from echo_app.ai.cards import grade
@@ -38,6 +38,29 @@ class Flip(QFrame):
         self.h.setAlignment(Qt.AlignCenter)
         v.addWidget(self.h)
 
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.StyleChange:  # the theme's sizes follow the window's
+            self.fit()
+
+    def fit(self):
+        """Keep the whole question or answer in view: a long one steps down in size until it fits the card."""
+        m = self.layout().contentsMargins()
+        w = self.width() - m.left() - m.right()
+        self.t.setStyleSheet("")
+        self.t.ensurePolished()
+        full = self.t.font().pixelSize()
+        room = self.height() - m.top() - m.bottom() - 2 * self.layout().spacing() - 2
+        room -= self.k.sizeHint().height() + self.h.heightForWidth(w)
+        px = full
+        while px > full * 0.55 and self.t.heightForWidth(w) > room:
+            px -= 1
+            self.t.setStyleSheet(f"font-size:{px}px")
+
     def flip(self):
         flip_anim(self, self.swap)
         if self.back and self.on_seen:
@@ -58,6 +81,7 @@ class Flip(QFrame):
                 else "Answer first, then click or press Space to flip"
             )
         )
+        self.fit()
 
     def mousePressEvent(self, e):
         self.flip()

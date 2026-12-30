@@ -194,3 +194,23 @@ def test_reminder_and_fold(win):
     win.toast("hello", action=("Show", lambda: None))
     pump(0.1)
     assert win.tl.isVisible()
+
+
+@pytest.mark.parametrize("lang", ["en", "pt", "es"])
+def test_the_whole_question_and_answer_fit_the_card(win, lang, monkeypatch):
+    """At the size Echo opens with, a card is about 476 x 179: long questions and answers must not be cut off."""
+    from echo_app import i18n
+    from echo_app.ui.today import Flip
+
+    monkeypatch.setitem(i18n._UI, "lang", lang)
+    monkeypatch.setattr("echo_app.ui.fx.motion", lambda: False)
+    for words in (3, 9, 16, 24):
+        f = Flip({"front": "question " * words, "back": "answers " * words})
+        f.resize(476, 179)
+        f.show()
+        pump(0.03)
+        for _side in ("question", "answer"):
+            assert f.t.heightForWidth(f.t.width()) <= f.t.height(), (lang, words, _side)
+            f.flip()
+            pump(0.03)
+        f.deleteLater()
