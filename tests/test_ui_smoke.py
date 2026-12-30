@@ -214,3 +214,30 @@ def test_the_whole_question_and_answer_fit_the_card(win, lang, monkeypatch):
             f.flip()
             pump(0.03)
         f.deleteLater()
+
+
+def test_progress_shows_all_of_this_week_at_the_opening_size(win):
+    """The right column can't scroll sideways, so anything wider than it (today's bar, the last medals) is lost."""
+    from echo_app.ui.widgets import Col
+
+    win.resize(1160, 620)
+    win.show_progress()
+    pump(0.3)
+    col = win.over.findChild(Col)
+    assert col.widget().width() <= col.viewport().width()
+    win.over.close_()
+    pump(0.6)
+
+
+def test_the_greeting_leaves_when_the_title_needs_its_place(win):
+    win.resize(1160, 620)
+    win.welcome()
+    pump(0.2)
+    hello = win.over
+    assert hello.greeting(1.0)[1] == 1
+    hello.next()
+    pump(1.0)
+    mid, solid = hello.greeting(1.0)
+    assert solid == 0 or mid + hello.word_size() * 0.5 <= hello.step2.y()
+    hello.done()
+    pump(0.6)

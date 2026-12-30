@@ -30,7 +30,7 @@ class StreakBlock(QWidget):
     def __init__(self, pg):
         super().__init__()
         self.pg, self.t0 = pg, time.monotonic()
-        self.setMinimumHeight(156)
+        self.setMinimumHeight(164)
         if motion():
             Ticker.get().add(id(self), self._tick, 30)
 
@@ -72,9 +72,8 @@ class StreakBlock(QWidget):
             if lit
             else tr("Review a card today to keep it going.") if n else tr("Review a card to start a streak.")
         )
-        p.drawText(
-            QRectF(104, 110, 400, 20), Qt.AlignLeft | Qt.AlignVCenter, line + "  ·  " + tr("Best: {n}", n=self.pg.best)
-        )
+        r = QRectF(104, 112, self.width() - 104, 54)
+        p.drawText(r, Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, line + "\n" + tr("Best: {n}", n=self.pg.best))
 
 
 class Calendar(QWidget):
@@ -261,13 +260,14 @@ class Wardrobe(QWidget):
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setMinimumHeight(self.TH + 4)
-        self.setMinimumWidth(len(self.items()) * (self.TW + 8))
+        self.setMinimumWidth(len(self.items()) * (72 + 8) - 8)
 
     def items(self):
         return COSTUMES
 
     def spot(self, i):
-        return QRectF(i * (self.TW + 8), 2, self.TW, self.TH)
+        w = min(self.TW, (self.width() + 8) / len(self.items()) - 8)  # narrower when the column is
+        return QRectF(i * (w + 8), 2, w, self.TH)
 
     def why_locked(self, rule):
         title, how = next(((t, h) for a, t, h in ACHIEVEMENTS if a == rule), ("", ""))

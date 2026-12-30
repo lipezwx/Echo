@@ -433,6 +433,22 @@ class Hello(Overlay):
         self.bgc = (key, pm)
         return pm
 
+    def away(self):
+        """0 to 1: in step two the greeting shrinks up out of the way."""
+        return ease((time.monotonic() - self.t1) / 0.7) if self.stage else 0.0
+
+    def word_size(self):
+        return int(min(self.height() * 0.34, self.width() * 0.16) * (1 - 0.55 * self.away()))
+
+    def greeting(self, le):
+        """The greeting's middle, and how solid it is `le` seconds in: it fades for the next word, and for good when
+        step two's title needs the place (any window that isn't tall)."""
+        k = self.away()
+        mid, solid = self.height() * (0.29 - 0.17 * k), 1 - ease((le - 3.7) / 0.6)
+        if self.step2 is not None and mid + self.word_size() * 0.5 > self.step2.y():
+            solid *= 1 - k
+        return mid, solid
+
     def paintEvent(self, ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -456,19 +472,16 @@ class Hello(Overlay):
             p.drawPixmap(QPointF(x - w / 2, y), sprite(w))
         self.draw_mascot(p, e)
         p.setOpacity(self.alpha)
-        k2 = (
-            ease((time.monotonic() - self.t1) / 0.7) if self.stage else 0.0
-        )  # step two: the word shrinks up out of the way
         i = int(e // self.CYCLE) % len(self.WORDS)
         le = e % self.CYCLE  # the word being written right now
         f = QFont("Sacramento")
-        f.setPixelSize(int(min(H * 0.34, W * 0.16) * (1 - 0.55 * k2)))
+        f.setPixelSize(self.word_size())
+        mid, a = self.greeting(le)
         path = QPainterPath()
         path.addText(0, 0, f, self.WORDS[i])
         br = path.boundingRect()
-        p.translate(W / 2 - br.center().x(), H * (0.29 - 0.17 * k2) - br.center().y())
+        p.translate(W / 2 - br.center().x(), mid - br.center().y())
         x = br.left() - 40 + ease(le / 2.3) * (br.width() + 80)  # the pen moves left to right
-        a = 1 - ease((le - 3.7) / 0.6)  # then the word fades for the next one
         ink = QLinearGradient(x - 40, 0, x, 0)
         ink.setColorAt(0, QColor(255, 255, 255, int(255 * a)))
         ink.setColorAt(1, QColor(255, 255, 255, 0))
